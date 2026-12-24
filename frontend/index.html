@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Biotech Research Engine</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>Biotech Research Engine</h1>
+        <span id="provider-badge" class="badge">heuristic</span>
+      </div>
+      <form id="run-form" class="search-bar">
+        <input
+          id="ticker-input"
+          type="text"
+          placeholder="Company name or ticker (e.g. Moderna, VRTX, CRSP)"
+          autocomplete="off"
+          required
+        />
+        <select id="mode-select">
+          <option value="deep_dive">Deep Dive</option>
+          <option value="quick_screen">Quick Screen</option>
+        </select>
+        <button id="run-btn" type="submit">Run Agents</button>
+        <button id="saved-btn" type="button" class="ghost-btn">Saved Theses</button>
+      </form>
+    </header>
+
+    <div id="agent-strip" class="agent-strip hidden">
+      <span class="pill" data-agent="screener">Screener</span>
+      <span class="pill" data-agent="bs">Balance Sheet</span>
+      <span class="pill" data-agent="clinical">Clinical Trials</span>
+      <span class="pill" data-agent="deepintel">Deep Intel</span>
+      <span class="pill" data-agent="hypothesis">If/Then Hypothesis</span>
+      <span class="pill" data-agent="skeptic">Skeptic</span>
+      <span class="pill" data-agent="audit">Independent Audit</span>
+      <span class="pill" data-agent="valuation">Valuation / rNPV</span>
+      <span class="pill" data-agent="writer">Writer</span>
+    </div>
+
+    <div id="ticker-tabs" class="ticker-tabs hidden"></div>
+
+    <main id="dossier-container" class="dossier-container">
+      <div class="empty-state">
+        <p class="empty-title">Enter one or more biotech tickers above to launch the multi-agent pipeline.</p>
+        <p class="empty-sub">Pulls live SEC EDGAR filings &amp; ClinicalTrials.gov protocols, then builds explicit assumptions, If/Then scenario trees, skeptic risks, and plain-English jargon notes.</p>
+      </div>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
