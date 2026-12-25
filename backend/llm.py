@@ -20,10 +20,10 @@ async def call_llm_json(
     provider = settings.llm_provider()
 
     if provider == "gemini":
-        return _call_gemini(system_prompt, user_prompt, deep)
+        return await _call_gemini(system_prompt, user_prompt, deep)
 
     if provider == "openai":
-        return _call_openai(system_prompt, user_prompt)
+        return await _call_openai(system_prompt, user_prompt)
 
     return None
 

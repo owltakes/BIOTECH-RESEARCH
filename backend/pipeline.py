@@ -416,12 +416,12 @@ class ResearchPipeline:
         sources: list[SourceLink],
         numeric_financials: Any = None,
         competitors: list[Any] | None = None,
+        deep_intel: list[Any] | None = None,
+        valuation: Any = None,
         patents: list[Any] | None = None,
         management: Any = None,
         commercial: Any = None,
         safety: Any = None,
-        deep_intel: list[Any] | None = None,
-        valuation: Any = None,
         catalyst_calendar: list[Any] | None = None,
         cash_quality: Any = None,
         insider_trading: Any = None,
@@ -499,6 +499,8 @@ class ResearchPipeline:
             therapeutic_area=therapeutic_area,
             phase=phase,
         )
+        from backend.config import settings
+
         base.llm_provider = settings.llm_provider()
         base.executive_summary = llm_out.get("executive_summary", base.executive_summary)
         base.rr_rating = llm_out.get("rr_rating", base.rr_rating)
@@ -561,7 +563,13 @@ class ResearchPipeline:
         user_prompt = json.dumps(dossier.model_dump(exclude={"audit"}))
         out = await call_llm_json(sys_prompt, user_prompt, deep=True)
         if not out:
-            return AuditEvaluation(stance="Neutral-Skeptical")
+            return AuditEvaluation(
+                stance="Neutral-Skeptical",
+                story_arc="Audit input unavailable; fallback stance assigned.",
+                independent_risk_analysis="Independent risk analysis unavailable in fallback mode.",
+                independent_rr_verdict="R/R verdict pending LLM availability.",
+                what_would_change_my_mind="Provide valid LLM credentials or manual data to enable independent audit.",
+            )
 
         return AuditEvaluation(
             stance=out.get("stance", "Neutral-Skeptical"),
