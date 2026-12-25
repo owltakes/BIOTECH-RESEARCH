@@ -1,0 +1,12 @@
+{
+  "functions": {
+    "backend/main.py": {
+      "runtime": "python@3.11",
+      "handler": "app"
+    }
+  },
+  "routes": [
+    { "src": "/api/(.*)", "dest": "/backend/main.py" }
+  ],
+  "framework": null
+}
