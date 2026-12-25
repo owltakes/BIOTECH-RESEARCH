@@ -1,113 +1,31 @@
 const state = {
   dossiers: [],
   activeIdx: 0,
-  activeSection: "overview",
 };
+
+const AGENTS = [
+  "Screener",
+  "Balance Sheet",
+  "Clinical Trials",
+  "Deep Intel",
+  "If/Then Hypothesis",
+  "Skeptic",
+  "Independent Audit",
+  "Valuation / rNPV",
+  "Writer",
+];
 
 const runForm = document.getElementById("run-form");
 const tickerInput = document.getElementById("ticker-input");
 const modeSelect = document.getElementById("mode-select");
 const runBtn = document.getElementById("run-btn");
 const agentStrip = document.getElementById("agent-strip");
-const tickerTabs = document.getElementById("ticker-tabs");
+const tickerStrip = document.getElementById("ticker-strip");
 const container = document.getElementById("dossier-container");
 const providerBadge = document.getElementById("provider-badge");
 const savedBtn = document.getElementById("saved-btn");
 
-async function loadSavedTheses(filter = "all") {
-  tickerTabs.classList.add("hidden");
-  const url = filter === "all" ? "/api/theses" : `/api/theses?status=${filter}`;
-  try {
-    const res = await fetch(url);
-    const items = await res.json();
-    const filterTabs = ["all", "accepted", "rejected"]
-      .map(
-        (f) =>
-          `<button class="sec-tab ${filter === f ? "active" : ""}" data-filter="${f}">
-            ${f[0].toUpperCase() + f.slice(1)}
-          </button>`
-      )
-      .join("");
-
-    container.innerHTML = `
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <h2 style="margin:0;font-size:18px;">Saved Theses (${items.length})</h2>
-          <div class="section-tabs" style="margin:0;border:none;padding:0;">${filterTabs}</div>
-        </div>
-        ${
-          items.length
-            ? items
-                .map(
-                  (t, i) => `
-          <div style="border-top:1px solid var(--border);padding:12px 0;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <div>
-                <span class="tag ${t.status === "accepted" ? "low" : "high"}">${escapeHtml(t.status.toUpperCase())}</span>
-                <strong>${escapeHtml(t.company_name)} (${escapeHtml(t.ticker)})</strong>
-                <span style="font-size:12px;color:var(--muted);margin-left:8px;">Score: ${t.multibagger_score}/100 · ${escapeHtml(t.rr_rating)}</span>
-              </div>
-              <div style="display:flex;gap:6px;">
-                <button class="sec-tab" data-open="${i}">Open Dossier</button>
-                <button class="sec-tab" data-del="${escapeHtml(t.id)}" style="color:var(--red);">Delete</button>
-              </div>
-            </div>
-            ${t.note ? `<p style="font-size:13px;color:var(--muted);margin:6px 0 0;">Note: ${escapeHtml(t.note)}</p>` : ""}
-          </div>`
-                )
-                .join("")
-            : `<p style="color:var(--muted);font-size:14px;margin-top:14px;">No saved theses yet. Accept or Reject a thesis from any research dossier to store it here.</p>`
-        }
-      </div>
-    `;
-
-    container.querySelectorAll("[data-filter]").forEach((btn) => {
-      btn.addEventListener("click", () => loadSavedTheses(btn.dataset.filter));
-    });
-    container.querySelectorAll("[data-open]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const picked = items[Number(btn.dataset.open)];
-        if (picked && picked.dossier) {
-          state.dossiers = [picked.dossier];
-          state.activeIdx = 0;
-          state.activeSection = "overview";
-          renderTickerTabs();
-          renderDossier();
-        }
-      });
-    });
-    container.querySelectorAll("[data-del]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await fetch(`/api/theses/${encodeURIComponent(btn.dataset.del)}`, { method: "DELETE" });
-        loadSavedTheses(filter);
-      });
-    });
-  } catch (err) {
-    container.innerHTML = `<div class="card"><p style="color:var(--red);">Failed to load saved theses: ${escapeHtml(err.message)}</p></div>`;
-  }
-}
-
-savedBtn.addEventListener("click", () => loadSavedTheses("all"));
-
-async function loadHealth() {
-  try {
-    const r = await fetch("/api/health");
-    const data = await r.json();
-    providerBadge.textContent = data.llm_provider || "heuristic";
-  } catch (_) {}
-}
-loadHealth();
-
-function setAgentPills(stage) {
-  agentStrip.classList.remove("hidden");
-  const pills = Array.from(agentStrip.querySelectorAll(".pill"));
-  pills.forEach((p, i) => {
-    p.classList.remove("active", "done");
-    if (stage === "done" || i < stage) p.classList.add("done");
-    else if (i === stage) p.classList.add("active");
-  });
-}
-
+/* ---------------- helpers ---------------- */
 function escapeHtml(s) {
   return String(s ?? "")
     .replaceAll("&", "&amp;")
@@ -116,430 +34,552 @@ function escapeHtml(s) {
     .replaceAll('"', "&quot;");
 }
 
-function renderTickerTabs() {
+function money(v, digits = 1) {
+  return v == null ? "n/a" : `$${Number(v).toFixed(digits)}M`;
+}
+
+function usd(v, digits = 2) {
+  return v == null ? "n/a" : `$${Number(v).toFixed(digits)}`;
+}
+
+function num(v, digits = 0) {
+  return v == null ? "n/a" : Number(v).toLocaleString(undefined, { maximumFractionDigits: digits });
+}
+
+function ratingClass(r) {
+  const s = String(r || "").toLowerCase();
+  if (s.includes("strong")) return "rating-strong";
+  if (s.includes("asym")) return "rating-asym";
+  if (s.includes("moderate")) return "rating-moderate";
+  if (s.includes("weak")) return "rating-weak";
+  return "rating-data";
+}
+
+function scoreTone(score) {
+  if (score >= 70) return "";
+  if (score >= 40) return " mid";
+  return " low";
+}
+
+function ringSVG(score) {
+  const r = 52;
+  const c = 2 * Math.PI * r;
+  const pct = Math.max(0, Math.min(100, score)) / 100;
+  const offset = c * (1 - pct);
+  const tone = score >= 70 ? "" : score >= 40 ? " mid" : " low";
+  return `
+    <svg width="118" height="118" viewBox="0 0 118 118" aria-hidden="true">
+      <circle class="track" cx="59" cy="59" r="${r}" fill="none" stroke-width="10" />
+      <circle class="fill${tone}" cx="59" cy="59" r="${r}" fill="none" stroke-width="10"
+        stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" />
+    </svg>`;
+}
+
+function statTile(k, v, n, tone = "") {
+  return `<div class="stat"><div class="k">${escapeHtml(k)}</div>
+    <div class="v ${tone}">${v}</div>${n ? `<div class="n">${n}</div>` : ""}</div>`;
+}
+
+function mini(title, sub, ...body) {
+  return `<div class="mini"><div class="top"><span class="title">${title}</span>${sub || ""}</div>${body.join("")}</div>`;
+}
+
+/* ---------------- agent ribbon ---------------- */
+function buildRibbon() {
+  agentStrip.innerHTML = AGENTS.map((a) => `<span class="pill">${escapeHtml(a)}</span>`).join("");
+}
+function setRibbon(stage) {
+  const pills = Array.from(agentStrip.querySelectorAll(".pill"));
+  pills.forEach((p, i) => {
+    p.classList.remove("active", "done");
+    if (stage === "done" || i < stage) p.classList.add("done");
+    else if (i === stage) p.classList.add("active");
+  });
+}
+
+/* ---------------- ticker chips ---------------- */
+function renderTickerStrip() {
   if (state.dossiers.length <= 1) {
-    tickerTabs.classList.add("hidden");
+    tickerStrip.classList.add("hidden");
+    tickerStrip.innerHTML = "";
     return;
   }
-  tickerTabs.classList.remove("hidden");
-  tickerTabs.innerHTML = state.dossiers
+  tickerStrip.classList.remove("hidden");
+  tickerStrip.innerHTML = state.dossiers
     .map(
-      (d, i) =>
-        `<button class="ticker-tab ${i === state.activeIdx ? "selected" : ""}" data-idx="${i}">
-          ${escapeHtml(d.ticker)} · ${d.multibagger_score}
-        </button>`
+      (d, i) => `<button class="ticker-chip ${i === state.activeIdx ? "selected" : ""}" data-idx="${i}">
+        ${escapeHtml(d.ticker)} · ${d.multibagger_score}
+      </button>`
     )
     .join("");
-  tickerTabs.querySelectorAll(".ticker-tab").forEach((btn) => {
+  tickerStrip.querySelectorAll(".ticker-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeIdx = Number(btn.dataset.idx);
-      renderTickerTabs();
+      renderTickerStrip();
       renderDossier();
     });
   });
 }
 
+/* ---------------- saved theses ---------------- */
+async function loadSavedTheses(filter = "all") {
+  tickerStrip.classList.add("hidden");
+  const url = filter === "all" ? "/api/theses" : `/api/theses?status=${filter}`;
+  try {
+    const res = await fetch(url);
+    const items = await res.json();
+    const filters = ["all", "accepted", "rejected"]
+      .map((f) => `<button class="sec-tab ${filter === f ? "active" : ""}" data-filter="${f}">${f[0].toUpperCase() + f.slice(1)}</button>`)
+      .join("");
+
+    container.innerHTML = `
+      <section class="section">
+        <div class="section-head"><span class="section-idx">§</span><h2 class="section-title">Saved Theses (${items.length})</h2></div>
+        <div class="section-tabs" style="margin:0 0 8px;">${filters}</div>
+        ${
+          items.length
+            ? items
+                .map(
+                  (t) => `
+          <div class="thesis-row">
+            <div class="left">
+              <span class="tag ${t.status === "accepted" ? "low" : "high"}">${escapeHtml(t.status.toUpperCase())}</span>
+              <strong>${escapeHtml(t.company_name)} (${escapeHtml(t.ticker)})</strong>
+              <span style="font-size:12.5px;color:var(--ink-3);">Score: ${t.multibagger_score}/100 · ${escapeHtml(t.rr_rating)}</span>
+            </div>
+            <div class="right">
+              <button class="btn btn-ghost" data-open="${items.indexOf(t)}">Open Dossier</button>
+              <button class="btn btn-reject" data-del="${escapeHtml(t.id)}" style="padding:8px 14px;font-size:13px;">Delete</button>
+            </div>
+          </div>
+          ${t.note ? `<p style="font-size:13px;color:var(--ink-3);margin:0 0 4px 0;">Note: ${escapeHtml(t.note)}</p>` : ""}`
+                )
+                .join("")
+            : `<p style="color:var(--ink-3);font-size:14px;">No saved theses yet. Accept or reject a thesis from any research memo to store it here.</p>`
+        }
+      </section>
+    `;
+
+    container.querySelectorAll("[data-filter]").forEach((btn) =>
+      btn.addEventListener("click", () => loadSavedTheses(btn.dataset.filter))
+    );
+    container.querySelectorAll("[data-open]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const picked = items[Number(btn.dataset.open)];
+        if (picked && picked.dossier) {
+          state.dossiers = [picked.dossier];
+          state.activeIdx = 0;
+          renderTickerStrip();
+          renderDossier();
+        }
+      })
+    );
+    container.querySelectorAll("[data-del]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        await fetch(`/api/theses/${encodeURIComponent(btn.dataset.del)}`, { method: "DELETE" });
+        loadSavedTheses(filter);
+      })
+    );
+  } catch (err) {
+    container.innerHTML = `<section class="section"><p style="color:var(--red);">Failed to load saved theses: ${escapeHtml(err.message)}</p></section>`;
+  }
+}
+
+savedBtn.addEventListener("click", () => loadSavedTheses("all"));
+
+/* ---------------- health ---------------- */
+async function loadHealth() {
+  try {
+    const r = await fetch("/api/health");
+    const data = await r.json();
+    providerBadge.textContent = data.llm_provider || "heuristic";
+    if ((data.llm_provider || "").toLowerCase() !== "heuristic") {
+      providerBadge.classList.add("llm");
+    }
+  } catch (_) {}
+}
+loadHealth();
+
+/* ---------------- one-pager renderer ---------------- */
 function renderDossier() {
   const d = state.dossiers[state.activeIdx];
   if (!d) return;
 
-  const sections = [
-    ["overview", "Overview & R/R"],
-    ["assumptions", "Assumptions & If/Then"],
-    ["clinical", "Trial Design"],
-    ["competitors", "Competitors"],
-    ["deepintel", "Deep Intel"],
-    ["bs", "Balance Sheet"],
-    ["valuation", "Valuation / rNPV"],
-    ["audit", "Independent Audit"],
-    ["skeptic", "Skeptic Notes"],
-    ["jargon", "Jargon Glossary"],
-    ["sources", "Sources"],
-  ];
+  const val = d.valuation || {};
+  const bull = val.bull_case || {};
+  const base = val.base_case || {};
+  const bear = val.bear_case || {};
+  const sens = val.sensitivity || {};
+  const runway = d.runway_vs_catalyst || {};
+  const bs = d.balance_sheet || {};
+  const fin = d.numeric_financials || {};
 
-  const tabHtml = sections
-    .map(
-      ([id, label]) =>
-        `<button class="sec-tab ${state.activeSection === id ? "active" : ""}" data-sec="${id}">${label}</button>`
-    )
-    .join("");
+  const score = d.multibagger_score ?? 0;
+  const nextCat = d.next_catalyst || "TBD";
 
-  let bodyHtml = "";
+  // stat tiles
+  const runwayMonths = runway.cash_runway_months ?? fin.cash_runway_months ?? null;
+  const pos = val.pos_pct ?? null;
+  const dil = bs.dilution_risk || "Unknown";
+  const dilTone = dil === "High" || dil === "Critical" ? "bad" : dil === "Medium" ? "warn" : dil === "Low" ? "good" : "";
 
-  if (state.activeSection === "overview") {
-    bodyHtml = `
-      <div class="card">
-        <h3>Executive Summary</h3>
-        <p>${escapeHtml(d.executive_summary)}</p>
-        <h4>Open Questions to Verify</h4>
-        <ul class="clean">
-          ${d.open_questions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}
-        </ul>
-      </div>
-      <div class="card">
-        <h3>Ask a "What If" Follow-Up</h3>
-        <p style="font-size:13px;color:var(--muted);margin:0">Example: "What if they raise $50M via ATM before the Phase 2 readout?"</p>
-        <div class="followup-box">
-          <input id="followup-input" type="text" placeholder="Ask a conditional question..." />
-          <button id="followup-btn" type="button">Ask Orchestrator</button>
+  const hero = `
+    <section class="hero">
+      <div class="hero-top">
+        <div class="hero-id">
+          <p class="hero-kicker">Research memo · ${escapeHtml(d.mode || "deep_dive")}</p>
+          <h2 class="hero-name">${escapeHtml(d.company_name)}<span class="hero-ticker">${escapeHtml(d.ticker)}</span></h2>
+          <div class="hero-meta">
+            <span>Rating: <strong>${escapeHtml(d.rr_rating)}</strong></span>
+            <span>Next catalyst: <strong>${escapeHtml(nextCat)}</strong></span>
+            <span>Engine: <strong>${escapeHtml(d.llm_provider)}</strong></span>
+          </div>
         </div>
-        <div id="followup-output" style="margin-top:12px;"></div>
+        <div class="hero-score">
+          <div class="score-ring">
+            ${ringSVG(score)}
+            <div class="score-center">
+              <span class="score-value">${score}</span>
+              <span class="score-denom">/100</span>
+            </div>
+          </div>
+          <div class="score-meta">
+            <span class="rating-pill ${ratingClass(d.rr_rating)}">${escapeHtml(d.rr_rating)}</span>
+            <span class="tag">${escapeHtml(d.mode || "deep_dive")}</span>
+          </div>
+        </div>
       </div>
-    `;
-  } else if (state.activeSection === "assumptions") {
-    bodyHtml = `
-      <div class="card">
-        <h3>Explicit Assumptions Ledger</h3>
-        ${d.assumptions
-          .map(
-            (a) => `
-          <div style="border-top:1px solid var(--border);padding:10px 0;">
-            <span class="tag">${escapeHtml(a.id)}</span>
-            <span class="tag">${escapeHtml(a.category)}</span>
-            <span class="tag ${a.confidence.toLowerCase()}">Confidence: ${escapeHtml(a.confidence)}</span>
-            <p style="margin:6px 0 2px;font-size:14px;">${escapeHtml(a.statement)}</p>
-            <p style="margin:0;font-size:12px;color:var(--muted);">If wrong: ${escapeHtml(a.impact_if_wrong)}</p>
-          </div>`
-          )
-          .join("")}
+
+      <div class="stat-grid">
+        ${statTile("Multibagger / R/R score", `${score}/100`, "Composite conviction")}
+        ${statTile("Cash runway", runwayMonths != null ? `${num(runwayMonths, 1)} mo` : "n/a", "At latest burn", runwayMonths != null && runwayMonths < 12 ? "warn" : "")}
+        ${statTile("Probability of success", pos != null ? `${num(pos, 0)}%` : "n/a", "Phase base rate", "")}
+        ${statTile("Dilution risk", escapeHtml(dil), "From share & burn", dilTone)}
+        ${statTile("Bull fair value", usd(bull.fair_share_price), "Upside case", "good")}
+        ${statTile("Base fair value", usd(base.fair_share_price), "Base case", "")}
+        ${statTile("Bear fair value", usd(bear.fair_share_price), "Downside case", "bad")}
       </div>
-      <div class="card">
-        <h3>If X Happens → Then Y (Scenario Tree)</h3>
-        ${d.if_then_scenarios
-          .map(
-            (s) => `
-          <div style="border-top:1px solid var(--border);padding:10px 0;">
-            <p style="margin:0 0 4px;font-size:14px;"><strong>IF:</strong> ${escapeHtml(s.condition)}</p>
-            <p style="margin:0 0 4px;font-size:14px;"><strong>THEN:</strong> ${escapeHtml(s.outcome)}</p>
-            <p style="margin:0;font-size:12px;color:var(--muted);">
-              Prob: ${escapeHtml(s.probability)} · Action: ${escapeHtml(s.implied_action)} · R/R: ${escapeHtml(s.rr_impact)}
-            </p>
-          </div>`
-          )
-          .join("")}
+
+      <div class="action-row">
+        <input id="decision-note" type="text" placeholder="Optional note — why accept or reject this thesis..." />
+        <button id="accept-btn" class="btn btn-accept" type="button">Accept thesis</button>
+        <button id="reject-btn" class="btn btn-reject" type="button">Reject thesis</button>
+        <span id="decision-status" class="decision-status"></span>
       </div>
-    `;
-  } else if (state.activeSection === "clinical") {
-    bodyHtml = `
-      <div class="card">
-        <h3>Clinical Trial Analysis</h3>
-        <p>${escapeHtml(d.clinical.key_takeaway)}</p>
-        <h4>Design Quality</h4>
-        <ul class="clean">${d.clinical.design_quality_notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
-        <h4>Endpoints</h4>
-        <ul class="clean">${d.clinical.endpoint_analysis.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
-        <h4>Trial Risk Analysis</h4>
-        <ul class="clean">${(d.clinical.trial_risk_analysis || []).map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
+    </section>
+  `;
+
+  /* Executive summary */
+  const exec = `
+    <section class="section" style="animation-delay:.05s">
+      <div class="section-head"><span class="section-idx">01</span><h2 class="section-title">Executive Summary</h2></div>
+      <p>${escapeHtml(d.executive_summary)}</p>
+      <h4>Open questions to verify</h4>
+      <ul class="clean">${(d.open_questions || []).map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul>
+      <h4>Ask a “what if” follow-up</h4>
+      <p style="font-size:13px;color:var(--ink-3);margin:0 0 4px;">Example: “What if they raise $50M via ATM before the Phase 2 readout?”</p>
+      <div class="followup">
+        <input id="followup-input" type="text" placeholder="Ask a conditional question..." />
+        <button id="followup-btn" class="btn" type="button">Ask orchestrator</button>
       </div>
-      <div class="grid-2">
-        ${d.clinical.trials
+      <div id="followup-output" class="followup-out"></div>
+    </section>
+  `;
+
+  /* Balance sheet & runway */
+  const bsSec = `
+    <section class="section" style="animation-delay:.1s">
+      <div class="section-head"><span class="section-idx">02</span><h2 class="section-title">Balance Sheet, Runway & Dilution</h2></div>
+      <p><span class="tag ${(dil || "unknown").toLowerCase()}">Dilution risk: ${escapeHtml(dil)}</span></p>
+      <p>${escapeHtml(bs.cash_runway_note || "")}</p>
+      ${
+        runway.note
+          ? `<h4>Runway vs. next catalyst</h4><p>${escapeHtml(runway.note)}</p>`
+          : ""
+      }
+      <div class="kv">
+        <div class="box"><div class="k">Basic shares</div><div class="v">${escapeHtml(bs.basic_shares || "—")}</div></div>
+        <div class="box"><div class="k">Fully diluted shares</div><div class="v">${escapeHtml(bs.fully_diluted_shares || "—")}</div></div>
+        <div class="box"><div class="k">Pre-funded warrants</div><div class="v">${escapeHtml(bs.pre_funded_warrants || "—")}</div></div>
+        <div class="box"><div class="k">Warrants (strike / expiry)</div><div class="v">${escapeHtml(bs.warrants_summary || "—")}</div></div>
+        <div class="box"><div class="k">Free float</div><div class="v">${escapeHtml(bs.free_float || "—")}</div></div>
+        <div class="box"><div class="k">Short interest</div><div class="v">${escapeHtml(bs.short_interest || "—")}</div></div>
+      </div>
+      <h4>Financing options availed</h4>
+      <ul class="clean">${(bs.financing_options_availed || []).map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ul>
+      <h4>Key observations</h4>
+      <ul class="clean">${(bs.key_observations || []).map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ul>
+      ${
+        (bs.recent_filings || []).length
+          ? `<h4>Recent SEC filings</h4><ul class="clean">${bs.recent_filings
+              .map((f) => `<li><a class="ext-link" href="${escapeHtml(f.url)}" target="_blank" rel="noopener">${escapeHtml(f.label)} ↗</a></li>`)
+              .join("")}</ul>`
+          : ""
+      }
+    </section>
+  `;
+
+  /* Clinical */
+  const clinSec = `
+    <section class="section" style="animation-delay:.15s">
+      <div class="section-head"><span class="section-idx">03</span><h2 class="section-title">Clinical & Trial Analysis</h2></div>
+      <p>${escapeHtml(d.clinical?.key_takeaway || "")}</p>
+      <h4>Design quality</h4>
+      <ul class="clean">${(d.clinical?.design_quality_notes || []).map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
+      <h4>Endpoints</h4>
+      <ul class="clean">${(d.clinical?.endpoint_analysis || []).map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
+      <h4>Trial risk analysis</h4>
+      <ul class="clean">${(d.clinical?.trial_risk_analysis || []).map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
+      <div class="kv" style="margin-top:16px;">
+        ${(d.clinical?.trials || [])
           .map(
             (t) => `
-          <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong>${escapeHtml(t.nct_id)}</strong>
-              <span class="tag">${escapeHtml(t.phase)}</span>
+          <div class="box">
+            <div class="top" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong>${escapeHtml(t.nct_id)}</strong><span class="tag">${escapeHtml(t.phase)}</span>
             </div>
-            <p style="font-size:13px;margin:6px 0;">${escapeHtml(t.title)}</p>
-            <p style="font-size:12px;color:var(--muted);margin:4px 0;">
-              Status: ${escapeHtml(t.status)} · Enrollment: ${t.enrollment ?? "TBD"} · Est. Primary Completion: ${escapeHtml(t.completion_date ?? "TBD")}
+            <p style="font-size:13px;margin:6px 0 0;">${escapeHtml(t.title)}</p>
+            <p class="sub" style="font-size:12px;color:var(--ink-3);margin:4px 0 0;">
+              ${escapeHtml(t.status)} · Enrollment ${t.enrollment ?? "TBD"} · Est. completion ${escapeHtml(t.completion_date ?? "TBD")} · ${escapeHtml(t.study_design)}
             </p>
-            <p style="font-size:12px;color:var(--muted);margin:4px 0;">Design: ${escapeHtml(t.study_design)}</p>
-            ${t.url ? `<a class="ext-link" href="${escapeHtml(t.url)}" target="_blank" rel="noopener">Open on ClinicalTrials.gov ↗</a>` : ""}
+            ${t.url ? `<a class="ext-link" href="${escapeHtml(t.url)}" target="_blank" rel="noopener" style="margin-top:6px;display:inline-block;">Open on ClinicalTrials.gov ↗</a>` : ""}
           </div>`
           )
           .join("")}
       </div>
-    `;
-  } else if (state.activeSection === "competitors") {
-    const comps = d.competitors || [];
-    bodyHtml = `
-      <div class="card">
-        <h3>Competitor Analysis (Results, Dosing, Upper Hand & If/Then)</h3>
-        ${comps.length
+    </section>
+  `;
+
+  /* Commercial & market access (from deep intel commercial/payer content if present) */
+  const commercialText =
+    (d.commercial && (d.commercial.payer_coverage || "")) ||
+    ((d.deep_intel || []).find((i) => /commercial|payer|market access/i.test(i.category || "")) || {}).full_analysis ||
+    "";
+  const commercialSec = commercialText
+    ? `<section class="section" style="animation-delay:.18s">
+        <div class="section-head"><span class="section-idx">04</span><h2 class="section-title">Commercial & Market Access</h2></div>
+        <p>${escapeHtml(commercialText)}</p>
+      </section>`
+    : "";
+
+  /* Competitors */
+  const comps = d.competitors || [];
+  const compSec = `
+    <section class="section" style="animation-delay:.2s">
+      <div class="section-head"><span class="section-idx">05</span><h2 class="section-title">Competitive Landscape</h2></div>
+      ${
+        comps.length
           ? comps
               .map(
                 (c) => `
-              <div style="border-top:1px solid var(--border);padding:12px 0;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <strong>${escapeHtml(c.name)}</strong>
-                  <span class="tag">${escapeHtml(c.asset_and_phase)}</span>
-                </div>
-                <p style="font-size:13px;margin:6px 0;"><strong>Dosing &amp; Route:</strong> ${escapeHtml(c.dosing_and_route)}</p>
-                <p style="font-size:13px;margin:6px 0;"><strong>Key Trial Results:</strong> ${escapeHtml(c.key_trial_results)}</p>
-                <p style="font-size:13px;margin:6px 0;"><strong>Upper Hand vs. Target:</strong> ${escapeHtml(c.upper_hand_vs_target)}</p>
-                <p style="font-size:13px;margin:6px 0;color:var(--accent);"><strong>If/Then vs. Competitor:</strong> ${escapeHtml(c.if_then_vs_competitor)}</p>
-                ${c.source_url ? `<a class="ext-link" href="${escapeHtml(c.source_url)}" target="_blank" rel="noopener">Source ↗</a>` : ""}
-              </div>`
+          <div class="mini">
+            <div class="top"><span class="title">${escapeHtml(c.name)}</span><span class="tag">${escapeHtml(c.asset_and_phase)}</span></div>
+            <p><strong>Dosing & route:</strong> ${escapeHtml(c.dosing_and_route)}</p>
+            <p><strong>Key trial results:</strong> ${escapeHtml(c.key_trial_results)}</p>
+            <p><strong>Upper hand vs. target:</strong> ${escapeHtml(c.upper_hand_vs_target)}</p>
+            <p style="color:var(--green-2);"><strong>If/Then vs. competitor:</strong> ${escapeHtml(c.if_then_vs_target)}</p>
+            ${c.source_url ? `<a class="ext-link" href="${escapeHtml(c.source_url)}" target="_blank" rel="noopener">Source ↗</a>` : ""}
+          </div>`
               )
               .join("")
-          : "<p style=\"color:var(--muted);\">No competitors analyzed yet. Configure GEMINI_API_KEY or OPENAI_API_KEY in .env for deep competitor extraction.</p>"}
-      </div>
-    `;
-  } else if (state.activeSection === "deepintel") {
-    const intel = d.deep_intel || [];
-    bodyHtml = `
-      <div class="card">
-        <h3>Deep Intel (Everything Outside BS &amp; Clinical Trials)</h3>
-        <p style="font-size:13px;color:var(--muted);margin:0 0 8px;">
-          Dedicated agent covering conference calls, medical conferences/posters, BD/partnerships, IP/patents, CMC/manufacturing, management, and payer/regulatory intel.
-        </p>
-        ${intel.length
+          : '<p style="color:var(--ink-3);">No competitors analyzed yet.</p>'
+      }
+    </section>
+  `;
+
+  /* Deep intel */
+  const intel = d.deep_intel || [];
+  const intelSec = `
+    <section class="section" style="animation-delay:.24s">
+      <div class="section-head"><span class="section-idx">06</span><h2 class="section-title">Deep Intel</h2></div>
+      <p class="section-lede">Conference calls, medical conferences, BD/partnerships, CMC, IP/patents, management, payer/regulatory.</p>
+      ${
+        intel.length
           ? intel
               .map(
                 (i) => `
-              <div style="border-top:1px solid var(--border);padding:12px 0;">
-                <span class="tag">${escapeHtml(i.category)}</span>
-                <strong>${escapeHtml(i.headline)}</strong>
-                <p style="font-size:14px;margin:6px 0;">${escapeHtml(i.full_analysis)}</p>
-                <p style="font-size:12px;color:var(--muted);margin:0;"><strong>Why it matters:</strong> ${escapeHtml(i.why_it_matters)}</p>
-                ${i.source_url ? `<a class="ext-link" href="${escapeHtml(i.source_url)}" target="_blank" rel="noopener">Source ↗</a>` : ""}
-              </div>`
+          <div class="mini">
+            <div class="top"><span class="title">${escapeHtml(i.headline)}</span><span class="tag">${escapeHtml(i.category)}</span></div>
+            <p>${escapeHtml(i.full_analysis)}</p>
+            <p class="wm" style="font-size:12.5px;color:var(--ink-3);margin:6px 0 0;"><strong>Why it matters:</strong> ${escapeHtml(i.why_it_matters)}</p>
+            ${i.source_url ? `<a class="ext-link" href="${escapeHtml(i.source_url)}" target="_blank" rel="noopener" style="margin-top:6px;display:inline-block;">Source ↗</a>` : ""}
+          </div>`
               )
               .join("")
-          : "<p style=\"color:var(--muted);\">No deep intel items returned.</p>"}
+          : '<p style="color:var(--ink-3);">No deep intel items returned.</p>'
+      }
+    </section>
+  `;
+
+  /* Valuation (interactive) */
+  const valSec = `
+    <section class="section" style="animation-delay:.28s">
+      <div class="section-head"><span class="section-idx">07</span><h2 class="section-title">Valuation & rNPV</h2></div>
+      <p style="font-size:13px;color:var(--ink-3);margin:0 0 14px;">${escapeHtml(val.rationale || "")}</p>
+
+      <div class="val-grid">
+        <div class="val-case bull"><div class="h">Bull case</div><div class="rnpv">${money(bull.rnpv_usd_m)} rNPV</div><div class="price">${usd(bull.fair_share_price)} /sh</div></div>
+        <div class="val-case base"><div class="h">Base case</div><div class="rnpv">${money(base.rnpv_usd_m)} rNPV</div><div class="price">${usd(base.fair_share_price)} /sh</div></div>
+        <div class="val-case bear"><div class="h">Bear case</div><div class="rnpv">${money(bear.rnpv_usd_m)} rNPV</div><div class="price">${usd(bear.fair_share_price)} /sh</div></div>
       </div>
-    `;
-  } else if (state.activeSection === "bs") {
-    bodyHtml = `
-      <div class="card">
-        <h3>Balance Sheet, Share Structure & Dilution</h3>
-        <p><span class="tag ${d.balance_sheet.dilution_risk.toLowerCase()}">Dilution Risk: ${escapeHtml(d.balance_sheet.dilution_risk)}</span></p>
-        <p>${escapeHtml(d.balance_sheet.cash_runway_note)}</p>
-        <div class="grid-2" style="margin:12px 0;">
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <strong style="font-size:12px;color:var(--muted);">BASIC SHARES</strong>
-            <p style="margin:4px 0 0;font-size:13px;">${escapeHtml(d.balance_sheet.basic_shares)}</p>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <strong style="font-size:12px;color:var(--muted);">FULLY DILUTED SHARES</strong>
-            <p style="margin:4px 0 0;font-size:13px;">${escapeHtml(d.balance_sheet.fully_diluted_shares)}</p>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <strong style="font-size:12px;color:var(--muted);">PRE-FUNDED WARRANTS</strong>
-            <p style="margin:4px 0 0;font-size:13px;">${escapeHtml(d.balance_sheet.pre_funded_warrants)}</p>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <strong style="font-size:12px;color:var(--muted);">WARRANTS (STRIKE / EXPIRY)</strong>
-            <p style="margin:4px 0 0;font-size:13px;">${escapeHtml(d.balance_sheet.warrants_summary)}</p>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <strong style="font-size:12px;color:var(--muted);">FREE FLOAT</strong>
-            <p style="margin:4px 0 0;font-size:13px;">${escapeHtml(d.balance_sheet.free_float)}</p>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <strong style="font-size:12px;color:var(--muted);">SHORT INTEREST</strong>
-            <p style="margin:4px 0 0;font-size:13px;">${escapeHtml(d.balance_sheet.short_interest)}</p>
-          </div>
-        </div>
-        <h4>Financing Options Availed</h4>
-        <ul class="clean">${(d.balance_sheet.financing_options_availed || []).map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ul>
-        <h4>Key Observations</h4>
-        <ul class="clean">${d.balance_sheet.key_observations.map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ul>
-        <h4>Recent SEC Filings</h4>
-        <ul class="clean">
-          ${d.balance_sheet.recent_filings.length
-            ? d.balance_sheet.recent_filings
-                .map((f) => `<li><a class="ext-link" href="${escapeHtml(f.url)}" target="_blank" rel="noopener">${escapeHtml(f.label)} ↗</a></li>`)
-                .join("")
-            : "<li>No filings returned.</li>"}
-        </ul>
+
+      <div class="val-inputs" id="val-inputs">
+        <label>TAM ($M)<input type="number" step="50" data-vkey="tam_usd_m" value="${val.tam_usd_m ?? 2000}" /></label>
+        <label>Peak market share (%)<input type="number" step="1" data-vkey="market_share_pct" value="${val.market_share_pct ?? 15}" /></label>
+        <label>EV / peak sales multiple (x)<input type="number" step="0.5" data-vkey="peak_sales_multiple" value="${val.peak_sales_multiple ?? 4}" /></label>
+        <label>PoS (%)<input type="number" step="1" data-vkey="pos_pct" value="${val.pos_pct ?? 35}" /></label>
+        <label>Discount factor<input type="number" step="0.05" min="0.05" max="1" data-vkey="discount_factor" value="${val.discount_factor ?? 0.75}" /></label>
+        <label>Cash &amp; securities ($M)<input type="number" step="10" data-vkey="cash_usd_m" value="${val.cash_usd_m ?? 0}" /></label>
+        <label>Total debt ($M)<input type="number" step="5" data-vkey="debt_usd_m" value="${val.debt_usd_m ?? 0}" /></label>
+        <label>Fully diluted shares (M)<input type="number" step="1" min="0.1" data-vkey="fully_diluted_shares_m" value="${val.fully_diluted_shares_m ?? 50}" /></label>
       </div>
-    `;
-  } else if (state.activeSection === "valuation") {
-    const v = d.valuation || {
-      tam_usd_m: 2000,
-      market_share_pct: 15,
-      peak_sales_multiple: 4,
-      pos_pct: 35,
-      discount_factor: 0.75,
-      cash_usd_m: 150,
-      debt_usd_m: 25,
-      fully_diluted_shares_m: 50,
-      rationale: "",
-      line_explanations: [],
-      sensitivity: {},
-      residual_value_on_failure_usd_m: 0,
-      bull_case: null,
-      base_case: null,
-      bear_case: null,
-    };
-    const sens = v.sensitivity || {};
-    const bull = v.bull_case || {};
-    const base = v.base_case || {};
-    const bear = v.bear_case || {};
-    bodyHtml = `
-      <div class="card">
-        <h3>Interactive Valuation &amp; rNPV Calculator (Live Editable)</h3>
-        <p style="font-size:13px;color:var(--muted);margin:0 0 12px;">${escapeHtml(v.rationale)}</p>
 
-        <div style="margin-bottom:16px;">
-          <h4 style="margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:0.5px;">Scenario Cases (Bull / Base / Bear)</h4>
-          <div class="grid-2" style="margin:8px 0;">
-            <div class="card" style="margin:0;background:var(--surface-2);border-left:3px solid var(--green);">
-              <div style="font-size:11px;color:var(--green);text-transform:uppercase;">Bull Case</div>
-              <div style="font-size:12px;color:var(--muted);">rNPV: $${(bull.rnpv_usd_m ?? 0).toFixed(1)}M</div>
-              <div style="font-size:13px;font-weight:600;">Fair Share: $${(bull.fair_share_price ?? 0).toFixed(2)}</div>
-              <div style="font-size:11px;color:var(--muted);margin-top:4px;">PoS ${(bull.rnpv_usd_m ? ((bull.rnpv_usd_m / (bull.unadjusted_value_usd_m ?? 1)) / (bull.rnpv_usd_m ? 1 : 1) * 100) : 0).toFixed(0)}%</div>
-            </div>
-            <div class="card" style="margin:0;background:var(--surface-2);border-left:3px solid var(--accent);">
-              <div style="font-size:11px;color:var(--accent);text-transform:uppercase;">Base Case</div>
-              <div style="font-size:12px;color:var(--muted);">rNPV: $${(base.rnpv_usd_m ?? 0).toFixed(1)}M</div>
-              <div style="font-size:13px;font-weight:600;">Fair Share: $${(base.fair_share_price ?? 0).toFixed(2)}</div>
-              <div style="font-size:11px;color:var(--muted);margin-top:4px;">PoS ${v.pos_pct ?? 35}%</div>
-            </div>
-            <div class="card" style="margin:0;background:var(--surface-2);border-left:3px solid var(--red);">
-              <div style="font-size:11px;color:var(--red);text-transform:uppercase;">Bear Case</div>
-              <div style="font-size:12px;color:var(--muted);">rNPV: $${(bear.rnpv_usd_m ?? 0).toFixed(1)}M</div>
-              <div style="font-size:13px;font-weight:600;">Fair Share: $${(bear.fair_share_price ?? 0).toFixed(2)}</div>
-              <div style="font-size:11px;color:var(--muted);margin-top:4px;">Residual on Failure: $${(v.residual_value_on_failure_usd_m ?? 0).toFixed(1)}M</div>
-            </div>
-          </div>
-        </div>
+      <div id="val-outputs" class="val-outputs"></div>
 
-        <div class="grid-2" id="val-inputs">
-          <label style="font-size:12px;color:var(--muted);">TAM ($M)
-            <input type="number" step="50" data-vkey="tam_usd_m" value="${v.tam_usd_m}" style="width:100%;margin-top:4px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;" />
-          </label>
-          <label style="font-size:12px;color:var(--muted);">Peak Market Share (%)
-            <input type="number" step="1" data-vkey="market_share_pct" value="${v.market_share_pct}" style="width:100%;margin-top:4px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;" />
-          </label>
-          <label style="font-size:12px;color:var(--muted);">EV / Peak Sales Multiple (x)
-            <input type="number" step="0.5" data-vkey="peak_sales_multiple" value="${v.peak_sales_multiple}" style="width:100%;margin-top:4px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;" />
-          </label>
-          <label style="font-size:12px;color:var(--muted);">Probability of Success / PoS (%)
-            <input type="number" step="1" data-vkey="pos_pct" value="${v.pos_pct}" style="width:100%;margin-top:4px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;" />
-          </label>
-          <label style="font-size:12px;color:var(--muted);">Discount Factor (0.1 – 1.0)
-            <input type="number" step="0.05" min="0.05" max="1" data-vkey="discount_factor" value="${v.discount_factor}" style="width:100%;margin-top:4px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;" />
-          </label>
-          <label style="font-size:12px;color:var(--muted);">Cash &amp; Securities ($M)
-            <input type="number" step="10" data-vkey="cash_usd_m" value="${v.cash_usd_m}" style="width:100%;margin-top:4px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;" />
-          </label>
-          <label style="font-size:12px;color:var(--muted);">Total Debt ($M)
-            <input type="number" step="5" data-vkey="debt_usd_m" value="${v.debt_usd_m}" style="width:100%;margin-top:4px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;" />
-          </label>
-          <label style="font-size:12px;color:var(--muted);">Fully Diluted Shares (M)
-            <input type="number" step="1" min="0.1" data-vkey="fully_diluted_shares_m" value="${v.fully_diluted_shares_m}" style="width:100%;margin-top:4px;background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;" />
-          </label>
-        </div>
-
-        <div style="margin:16px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
-          <div class="card" style="margin:0;background:var(--surface-2);border-left:3px solid var(--amber);padding:10px;">
-            <div style="font-size:11px;color:var(--amber);text-transform:uppercase;">Sensitivity Range</div>
-            <div style="font-size:12px;margin:4px 0;">PoS: ${(sens.pos_low_pct ?? v.pos_pct ?? 35 - 15).toFixed(0)}% – ${(sens.pos_high_pct ?? v.pos_pct ?? 35 + 15).toFixed(0)}%</div>
-            <div style="font-size:12px;margin:4px 0;">Multiple: ${(sens.multiple_low ?? v.peak_sales_multiple - 1).toFixed(1)}x – ${(sens.multiple_high ?? v.peak_sales_multiple + 1).toFixed(1)}x</div>
-            <div style="font-size:12px;margin:4px 0;">Discount: ${(sens.discount_low ?? v.discount_factor - 0.15).toFixed(2)} – ${(sens.discount_high ?? v.discount_factor + 0.15).toFixed(2)}</div>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);border-left:3px solid var(--red);padding:10px;">
-            <div style="font-size:11px;color:var(--red);text-transform:uppercase;">Residual Value on Failure</div>
-            <div style="font-size:13px;font-weight:600;">$${(v.residual_value_on_failure_usd_m ?? 0).toFixed(1)}M</div>
-            <div style="font-size:11px;color:var(--muted);margin-top:4px;">Net cash floor if lead trial fails</div>
-          </div>
-        </div>
-
-        <div id="val-outputs" class="grid-2" style="margin-top:16px;"></div>
-        <h4 style="margin-top:16px;">Line-by-Line Valuation Explanation</h4>
-        <ul class="clean">${(v.line_explanations || []).map((e) => `<li>${escapeHtml(e)}</li>`).join("")}</ul>
+      <h4>Sensitivity & residual value</h4>
+      <div class="val-outputs">
+        <div class="box"><div class="k">PoS range</div><div class="v">${num(sens.pos_low_pct ?? (val.pos_pct ?? 35) - 15, 0)}%–${num(sens.pos_high_pct ?? (val.pos_pct ?? 35) + 15, 0)}%</div></div>
+        <div class="box"><div class="k">Multiple range</div><div class="v">${num(sens.multiple_low ?? (val.peak_sales_multiple ?? 4) - 1, 1)}x–${num(sens.multiple_high ?? (val.peak_sales_multiple ?? 4) + 1, 1)}x</div></div>
+        <div class="box"><div class="k">Discount range</div><div class="v">${num(sens.discount_low ?? (val.discount_factor ?? 0.75) - 0.15, 2)}–${num(sens.discount_high ?? (val.discount_factor ?? 0.75) + 0.15, 2)}</div></div>
+        <div class="box"><div class="k">Residual value on failure</div><div class="v">${money(val.residual_value_on_failure_usd_m)}</div></div>
       </div>
-    `;
-  } else if (state.activeSection === "audit") {
-    const a = d.audit;
-    bodyHtml = a
-      ? `
-      <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <h3 style="margin:0;">Independent Audit Agent (Neutral-to-Skeptical)</h3>
-          <span class="tag">${escapeHtml(a.stance)} · Conviction: ${a.conviction_score}/100</span>
-        </div>
-        <h4>Story Arc</h4>
-        <p style="font-size:14px;">${escapeHtml(a.story_arc)}</p>
-        <h4>Independent Risk Analysis</h4>
-        <p style="font-size:14px;">${escapeHtml(a.independent_risk_analysis)}</p>
-        <h4>Independent R/R Verdict</h4>
-        <p style="font-size:14px;">${escapeHtml(a.independent_rr_verdict)}</p>
-        <h4>What Would Change My Mind</h4>
-        <p style="font-size:14px;color:var(--accent);">${escapeHtml(a.what_would_change_my_mind)}</p>
-      </div>`
-      : `<div class="card"><p style="color:var(--muted);">No audit output available.</p></div>`;
-  } else if (state.activeSection === "skeptic") {
-    bodyHtml = `
-      <div class="card">
-        <h3>Red-Team / Skeptic Notes</h3>
-        ${d.skeptic_risks
-          .map(
-            (r) => `
-          <div style="border-top:1px solid var(--border);padding:10px 0;">
-            <span class="tag ${r.severity.toLowerCase()}">${escapeHtml(r.severity)}</span>
-            <strong>${escapeHtml(r.title)}</strong>
-            <p style="margin:6px 0 2px;font-size:14px;">${escapeHtml(r.detail)}</p>
-            <p style="margin:0;font-size:12px;color:var(--muted);">Watch: ${escapeHtml(r.what_to_watch)}</p>
+
+      <h4>Line-by-line explanation</h4>
+      <ul class="clean">${(val.line_explanations || []).map((e) => `<li>${escapeHtml(e)}</li>`).join("")}</ul>
+    </section>
+  `;
+
+  /* Independent audit */
+  const a = d.audit;
+  const auditSec = `
+    <section class="section" style="animation-delay:.32s">
+      <div class="section-head"><span class="section-idx">08</span><h2 class="section-title">Independent Audit</h2></div>
+      ${
+        a
+          ? `<p><span class="tag">${escapeHtml(a.stance)}</span><span class="tag">Conviction ${a.conviction_score}/100</span></p>
+             <h4>Story arc</h4><p>${escapeHtml(a.story_arc)}</p>
+             <h4>Independent risk analysis</h4><p>${escapeHtml(a.independent_risk_analysis)}</p>
+             <h4>Independent R/R verdict</h4><p>${escapeHtml(a.independent_rr_verdict)}</p>
+             <h4>What would change my mind</h4><p style="color:var(--green-2);">${escapeHtml(a.what_would_change_my_mind)}</p>`
+          : '<p style="color:var(--ink-3);">No audit output available.</p>'
+      }
+    </section>
+  `;
+
+  /* Skeptic risks */
+  const skepticSec = `
+    <section class="section" style="animation-delay:.36s">
+      <div class="section-head"><span class="section-idx">09</span><h2 class="section-title">Skeptic / Red-Team Notes</h2></div>
+      ${
+        (d.skeptic_risks || []).length
+          ? d.skeptic_risks
+              .map(
+                (r) => `
+          <div class="risk">
+            <div class="line1"><span class="tag ${r.severity.toLowerCase()}">${escapeHtml(r.severity)}</span><strong>${escapeHtml(r.title)}</strong></div>
+            <p class="detail">${escapeHtml(r.detail)}</p>
+            <p class="watch">Watch: ${escapeHtml(r.what_to_watch)}</p>
           </div>`
-          )
-          .join("")}
-      </div>
-    `;
-  } else if (state.activeSection === "jargon") {
-    bodyHtml = `
-      <div class="card">
-        <h3>Plain-English Biotech Jargon Glossary</h3>
-        ${d.jargon_used.length
+              )
+              .join("")
+          : '<p style="color:var(--ink-3);">No skeptic risks returned.</p>'
+      }
+    </section>
+  `;
+
+  /* Assumptions & if/then */
+  const assumpSec = `
+    <section class="section" style="animation-delay:.4s">
+      <div class="section-head"><span class="section-idx">10</span><h2 class="section-title">Assumptions & If/Then</h2></div>
+      <h4>Explicit assumptions ledger</h4>
+      ${
+        (d.assumptions || []).length
+          ? d.assumptions
+              .map(
+                (as) => `
+          <div class="assumption">
+            <div class="line1"><span class="tag">${escapeHtml(as.id)}</span><span class="tag">${escapeHtml(as.category)}</span><span class="tag ${as.confidence.toLowerCase()}">${escapeHtml(as.confidence)}</span></div>
+            <p class="stmt">${escapeHtml(as.statement)}</p>
+            <p class="impact">If wrong: ${escapeHtml(as.impact_if_wrong)}</p>
+          </div>`
+              )
+              .join("")
+          : '<p style="color:var(--ink-3);">No assumptions recorded.</p>'
+      }
+      <h4>If X happens → then Y</h4>
+      ${
+        (d.if_then_scenarios || []).length
+          ? d.if_then_scenarios
+              .map(
+                (s) => `
+          <div class="ifthen">
+            <span class="label">If</span><span class="cond">${escapeHtml(s.condition)}</span>
+            <span class="label">Then</span><span class="out">${escapeHtml(s.outcome)}</span>
+            <span class="meta">Prob: ${escapeHtml(s.probability)} · Action: ${escapeHtml(s.implied_action)} · R/R: ${escapeHtml(s.rr_impact)}</span>
+          </div>`
+              )
+              .join("")
+          : '<p style="color:var(--ink-3);">No If/Then scenarios returned.</p>'
+      }
+    </section>
+  `;
+
+  /* Jargon */
+  const jargonSec = `
+    <section class="section" style="animation-delay:.44s">
+      <div class="section-head"><span class="section-idx">11</span><h2 class="section-title">Plain-English Jargon</h2></div>
+      ${
+        (d.jargon_used || []).length
           ? d.jargon_used
               .map(
                 (j) => `
-              <div style="border-top:1px solid var(--border);padding:10px 0;">
-                <strong>${escapeHtml(j.term)}</strong>
-                <p style="margin:4px 0;font-size:14px;">${escapeHtml(j.plain_english)}</p>
-                <p style="margin:0;font-size:12px;color:var(--muted);">Why it matters: ${escapeHtml(j.why_it_matters)}</p>
-              </div>`
+          <div class="jargon">
+            <div class="term">${escapeHtml(j.term)}</div>
+            <p class="pe">${escapeHtml(j.plain_english)}</p>
+            <p class="wm">Why it matters: ${escapeHtml(j.why_it_matters)}</p>
+          </div>`
               )
               .join("")
-          : "<p>No specialized jargon detected in this run.</p>"}
-      </div>
-    `;
-  } else if (state.activeSection === "sources") {
-    bodyHtml = `
-      <div class="card">
-        <h3>All Source Links</h3>
-        <ul class="clean">
-          ${d.sources.length
+          : '<p style="color:var(--ink-3);">No specialized jargon detected in this run.</p>'
+      }
+    </section>
+  `;
+
+  /* Sources */
+  const sourcesSec = `
+    <section class="section" style="animation-delay:.48s">
+      <div class="section-head"><span class="section-idx">12</span><h2 class="section-title">Sources</h2></div>
+      <ul class="clean">
+        ${
+          (d.sources || []).length
             ? d.sources
                 .map(
                   (s) =>
                     `<li><span class="tag">${escapeHtml(s.category)}</span> <a class="ext-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${escapeHtml(s.label)} ↗</a></li>`
                 )
                 .join("")
-            : "<li>No external links retrieved.</li>"}
-        </ul>
-      </div>
-    `;
-  }
-
-  container.innerHTML = `
-    <div class="card dossier-header">
-      <div>
-        <h2>${escapeHtml(d.company_name)} <span style="color:var(--muted);font-weight:400;">(${escapeHtml(d.ticker)})</span></h2>
-        <div class="meta-row">
-          <span>Rating: <strong>${escapeHtml(d.rr_rating)}</strong></span>
-          <span>· Next Catalyst: ${escapeHtml(d.next_catalyst)}</span>
-          <span>· Engine: ${escapeHtml(d.llm_provider)}</span>
-        </div>
-      </div>
-      <div class="score-box">
-        <div class="score-val">${d.multibagger_score}/100</div>
-        <div class="score-lbl">Multibagger / R/R Score</div>
-      </div>
-      <div class="decision-bar" style="width:100%;">
-        <input id="decision-note" type="text" placeholder="Optional note (why accept/reject this thesis)..." />
-        <button id="accept-btn" class="btn-accept" type="button">Accept Thesis</button>
-        <button id="reject-btn" class="btn-reject" type="button">Reject Thesis</button>
-        <span id="decision-status" class="decision-status"></span>
-      </div>
-    </div>
-    <div class="section-tabs">${tabHtml}</div>
-    ${bodyHtml}
+            : '<li>No external links retrieved.</li>'
+        }
+      </ul>
+    </section>
   `;
 
+  container.innerHTML =
+    hero +
+    exec +
+    bsSec +
+    clinSec +
+    commercialSec +
+    compSec +
+    intelSec +
+    valSec +
+    auditSec +
+    skepticSec +
+    assumpSec +
+    jargonSec +
+    sourcesSec;
+
+  /* wire accept/reject */
   async function submitDecision(status) {
     const note = (document.getElementById("decision-note")?.value || "").trim();
     const statusEl = document.getElementById("decision-status");
@@ -556,113 +596,24 @@ function renderDossier() {
         }),
       });
       if (!res.ok) throw new Error("Failed to save");
-      statusEl.style.color = status === "accepted" ? "var(--green)" : "var(--red)";
+      statusEl.className = "decision-status " + (status === "accepted" ? "ok" : "err");
       statusEl.textContent = `Saved as ${status.toUpperCase()}`;
     } catch (err) {
-      statusEl.style.color = "var(--red)";
+      statusEl.className = "decision-status err";
       statusEl.textContent = `Error: ${err.message}`;
     }
   }
   document.getElementById("accept-btn")?.addEventListener("click", () => submitDecision("accepted"));
   document.getElementById("reject-btn")?.addEventListener("click", () => submitDecision("rejected"));
 
-  container.querySelectorAll(".sec-tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.activeSection = btn.dataset.sec;
-      renderDossier();
-    });
-  });
-
-  const valInputs = document.getElementById("val-inputs");
-  if (valInputs) {
-    const recomputeValuation = () => {
-      const v = d.valuation || (d.valuation = {});
-      valInputs.querySelectorAll("input[data-vkey]").forEach((inp) => {
-        v[inp.dataset.vkey] = parseFloat(inp.value) || 0;
-      });
-
-      const calc = (mult, pos, disc) => {
-        const peakSales = v.tam_usd_m * (v.market_share_pct / 100);
-        const unadj = peakSales * mult;
-        const rnpv = unadj * (pos / 100) * disc;
-        const netCash = v.cash_usd_m - v.debt_usd_m;
-        const eqVal = rnpv + netCash;
-        const shares = v.fully_diluted_shares_m > 0 ? v.fully_diluted_shares_m : 1;
-        return {
-          peakSales: peakSales,
-          unadj: unadj,
-          rnpv: rnpv,
-          netCash: netCash,
-          eqVal: eqVal,
-          sharePrice: eqVal / shares,
-        };
-      };
-
-      const bull = calc(v.peak_sales_multiple + 1, Math.min(90, v.pos_pct + 15), Math.min(1, v.discount_factor + 0.1));
-      const base = calc(v.peak_sales_multiple, v.pos_pct, v.discount_factor);
-      const bear = calc(Math.max(1, v.peak_sales_multiple - 1), Math.max(5, v.pos_pct - 15), Math.max(0.5, v.discount_factor - 0.1));
-      const netCash = v.cash_usd_m - v.debt_usd_m;
-
-      document.getElementById("val-outputs").innerHTML = `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:16px;">
-          <div class="card" style="margin:0;background:var(--surface-2);border-left:3px solid var(--green);">
-            <div class="score-lbl">Bull Case — Fair Share</div>
-            <div class="score-val" style="font-size:20px;">$${bull.sharePrice.toFixed(2)}</div>
-            <div style="font-size:11px;color:var(--muted);margin-top:4px;">rNPV $${bull.rnpv.toFixed(1)}M · PoS ${Math.min(90, v.pos_pct + 15).toFixed(0)}%</div>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);border-left:3px solid var(--accent);">
-            <div class="score-lbl">Base Case — Fair Share</div>
-            <div class="score-val" style="font-size:20px;">$${base.sharePrice.toFixed(2)}</div>
-            <div style="font-size:11px;color:var(--muted);margin-top:4px;">rNPV $${base.rnpv.toFixed(1)}M · PoS ${v.pos_pct.toFixed(0)}%</div>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);border-left:3px solid var(--red);">
-            <div class="score-lbl">Bear Case — Fair Share</div>
-            <div class="score-val" style="font-size:20px;">$${bear.sharePrice.toFixed(2)}</div>
-            <div style="font-size:11px;color:var(--muted);margin-top:4px;">rNPV $${bear.rnpv.toFixed(1)}M · PoS ${Math.max(5, v.pos_pct - 15).toFixed(0)}%</div>
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <div class="score-lbl">Peak Sales (TAM × Share)</div>
-            <div class="score-val" style="font-size:18px;">$${base.peakSales.toFixed(1)}M</div>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <div class="score-lbl">Unadjusted Drug Value</div>
-            <div class="score-val" style="font-size:18px;">$${base.unadj.toFixed(1)}M</div>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <div class="score-lbl">Drug rNPV (PoS × Discounted)</div>
-            <div class="score-val" style="font-size:18px;">$${base.rnpv.toFixed(1)}M</div>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <div class="score-lbl">Fixed Net Cash (Cash − Debt)</div>
-            <div class="score-val" style="font-size:18px;color:${netCash >= 0 ? "var(--green)" : "var(--red)"};">$${netCash.toFixed(1)}M</div>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);">
-            <div class="score-lbl">Implied Equity Value</div>
-            <div class="score-val" style="font-size:18px;">$${base.eqVal.toFixed(1)}M</div>
-          </div>
-          <div class="card" style="margin:0;background:var(--surface-2);border-color:var(--accent);">
-            <div class="score-lbl">Implied Fair Share Price</div>
-            <div class="score-val" style="font-size:20px;">$${base.sharePrice.toFixed(2)}</div>
-          </div>
-        </div>
-      `;
-    };
-    valInputs.querySelectorAll("input[data-vkey]").forEach((inp) => {
-      inp.addEventListener("input", recomputeValuation);
-    });
-    recomputeValuation();
-  }
-
+  /* wire follow-up */
   const fuBtn = document.getElementById("followup-btn");
   if (fuBtn) {
     fuBtn.addEventListener("click", async () => {
       const q = document.getElementById("followup-input").value.trim();
       if (!q) return;
       const out = document.getElementById("followup-output");
-      out.innerHTML = `<p style="color:var(--muted);font-size:13px;">Running orchestrator follow-up...</p>`;
+      out.innerHTML = `<p style="color:var(--ink-3);">Running follow-up...</p>`;
       try {
         const res = await fetch("/api/followup", {
           method: "POST",
@@ -671,20 +622,57 @@ function renderDossier() {
         });
         const data = await res.json();
         out.innerHTML = `
-          <div style="border-top:1px solid var(--border);padding-top:10px;">
-            <p style="font-size:14px;margin:0 0 6px;">${escapeHtml(data.answer)}</p>
-            ${data.updated_assumptions
-              .map((a) => `<p style="font-size:12px;color:var(--muted);margin:2px 0;">• Assumption note: ${escapeHtml(a)}</p>`)
-              .join("")}
-          </div>
+          <p class="ans">${escapeHtml(data.answer)}</p>
+          ${(data.updated_assumptions || [])
+            .map((x) => `<p class="note">• Assumption note: ${escapeHtml(x)}</p>`)
+            .join("")}
         `;
       } catch (err) {
-        out.innerHTML = `<p style="color:var(--red);font-size:13px;">Error: ${escapeHtml(err.message)}</p>`;
+        out.innerHTML = `<p style="color:var(--red);">Error: ${escapeHtml(err.message)}</p>`;
       }
     });
   }
+
+  /* wire live valuation recompute */
+  const valInputs = document.getElementById("val-inputs");
+  if (valInputs) {
+    const recompute = () => {
+      const v = d.valuation || (d.valuation = {});
+      valInputs.querySelectorAll("input[data-vkey]").forEach((inp) => {
+        v[inp.dataset.vkey] = parseFloat(inp.value) || 0;
+      });
+      const calc = (mult, pos, disc) => {
+        const peakSales = v.tam_usd_m * (v.market_share_pct / 100);
+        const unadj = peakSales * mult;
+        const rnpv = unadj * (pos / 100) * disc;
+        const netCash = v.cash_usd_m - v.debt_usd_m;
+        const eqVal = rnpv + netCash;
+        const shares = v.fully_diluted_shares_m > 0 ? v.fully_diluted_shares_m : 1;
+        return { peakSales, unadj, rnpv, netCash, eqVal, sharePrice: eqVal / shares };
+      };
+      const bull = calc(v.peak_sales_multiple + 1, Math.min(90, v.pos_pct + 15), Math.min(1, v.discount_factor + 0.1));
+      const base = calc(v.peak_sales_multiple, v.pos_pct, v.discount_factor);
+      const bear = calc(Math.max(1, v.peak_sales_multiple - 1), Math.max(5, v.pos_pct - 15), Math.max(0.5, v.discount_factor - 0.1));
+      const netCash = v.cash_usd_m - v.debt_usd_m;
+      document.getElementById("val-outputs").innerHTML = `
+        <div class="box"><div class="k">Peak sales (TAM × share)</div><div class="v">${money(base.peakSales)}</div></div>
+        <div class="box"><div class="k">Unadjusted drug value</div><div class="v">${money(base.unadj)}</div></div>
+        <div class="box"><div class="k">Drug rNPV (base)</div><div class="v">${money(base.rnpv)}</div></div>
+        <div class="box"><div class="k">Fixed net cash</div><div class="v" style="color:${netCash >= 0 ? "var(--green-2)" : "var(--red)"}">${money(netCash)}</div></div>
+        <div class="box"><div class="k">Implied equity value</div><div class="v">${money(base.eqVal)}</div></div>
+        <div class="box" style="border-color:var(--green);"><div class="k">Implied fair share (base)</div><div class="v">${usd(base.sharePrice)}</div></div>
+        <div class="box" style="border-left:4px solid var(--green);"><div class="k">Bull fair share</div><div class="v">${usd(bull.sharePrice)}</div></div>
+        <div class="box" style="border-left:4px solid var(--red);"><div class="k">Bear fair share</div><div class="v">${usd(bear.sharePrice)}</div></div>
+      `;
+    };
+    valInputs.querySelectorAll("input[data-vkey]").forEach((inp) => inp.addEventListener("input", recompute));
+    recompute();
+  }
+
+  renderTickerStrip();
 }
 
+/* ---------------- run ---------------- */
 runForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const raw = tickerInput.value.trim();
@@ -692,14 +680,15 @@ runForm.addEventListener("submit", async (e) => {
   const tickers = raw.split(/[\s,]+/).filter(Boolean);
 
   runBtn.disabled = true;
-  setAgentPills(0);
+  buildRibbon();
+  setRibbon(0);
   const timer = setInterval(() => {
     const active = agentStrip.querySelector(".pill.active");
     if (!active) return;
     const pills = Array.from(agentStrip.querySelectorAll(".pill"));
     const idx = pills.indexOf(active);
-    if (idx < pills.length - 1) setAgentPills(idx + 1);
-  }, 550);
+    if (idx < pills.length - 1) setRibbon(idx + 1);
+  }, 600);
 
   try {
     const res = await fetch("/api/run", {
@@ -709,15 +698,16 @@ runForm.addEventListener("submit", async (e) => {
     });
     const dossiers = await res.json();
     clearInterval(timer);
-    setAgentPills("done");
+    setRibbon("done");
     state.dossiers = dossiers;
     state.activeIdx = 0;
-    state.activeSection = "overview";
-    renderTickerTabs();
     renderDossier();
+    // scroll to top of memo
+    window.scrollTo({ top: 0, behavior: "smooth" });
   } catch (err) {
     clearInterval(timer);
-    container.innerHTML = `<div class="card"><p style="color:var(--red);">Failed to run pipeline: ${escapeHtml(err.message)}</p></div>`;
+    setRibbon("done");
+    container.innerHTML = `<section class="section"><p style="color:var(--red);">Failed to run pipeline: ${escapeHtml(err.message)}</p></section>`;
   } finally {
     runBtn.disabled = false;
   }

@@ -2,13 +2,51 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import random
 from typing import Any
 
 import httpx
 
 from backend.config import settings
+
+_RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
+
+async def _post_with_retry(
+    url: str,
+    payload: dict,
+    headers: dict | None = None,
+    attempts: int = 4,
+) -> httpx.Response | None:
+    """POST with exponential backoff + jitter on rate-limit/5xx/transient errors.
+
+    Returns the response on success, or None if every attempt failed. This keeps
+    transient quota blips from silently degrading the whole pipeline to heuristic.
+    """
+    for i in range(attempts):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                r = await client.post(url, json=payload, headers=headers or {})
+            if r.status_code in _RETRYABLE_STATUS and i < attempts - 1:
+                await asyncio.sleep((2 ** i) + random.random())
+                continue
+            if r.status_code >= 400:
+                return None
+            return r
+        except (httpx.TimeoutException, httpx.TransportError):
+            if i < attempts - 1:
+                await asyncio.sleep((2 ** i) + random.random())
+                continue
+            return None
+        except Exception:
+            if i < attempts - 1:
+                await asyncio.sleep((2 ** i) + random.random())
+                continue
+            return None
+    return None
 
 
 async def call_llm_json(
@@ -44,12 +82,12 @@ async def _call_gemini(
         "contents": [{"parts": [{"text": user_prompt}]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
     }
+    r = await _post_with_retry(url, payload)
+    if r is None:
+        return None
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            r = await client.post(url, json=payload)
-            r.raise_for_status()
-            text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            return json.loads(text)
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        return json.loads(text)
     except Exception:
         return None
 
@@ -71,12 +109,12 @@ async def _call_openai(
         ],
         "temperature": 0.2,
     }
+    r = await _post_with_retry(url, payload, headers=headers)
+    if r is None:
+        return None
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            r = await client.post(url, headers=headers, json=payload)
-            r.raise_for_status()
-            text = r.json()["choices"][0]["message"]["content"]
-            return json.loads(text)
+        text = r.json()["choices"][0]["message"]["content"]
+        return json.loads(text)
     except Exception:
         return None
 
@@ -115,11 +153,11 @@ async def _call_gemini_text(
         "contents": [{"parts": [{"text": user_prompt}]}],
         "generationConfig": {"temperature": 0.2},
     }
+    r = await _post_with_retry(url, payload)
+    if r is None:
+        return None
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            r = await client.post(url, json=payload)
-            r.raise_for_status()
-            return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"]
     except Exception:
         return None
 
@@ -140,10 +178,10 @@ async def _call_openai_text(
         ],
         "temperature": 0.2,
     }
+    r = await _post_with_retry(url, payload, headers=headers)
+    if r is None:
+        return None
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            r = await client.post(url, headers=headers, json=payload)
-            r.raise_for_status()
-            return r.json()["choices"][0]["message"]["content"]
+        return r.json()["choices"][0]["message"]["content"]
     except Exception:
         return None
