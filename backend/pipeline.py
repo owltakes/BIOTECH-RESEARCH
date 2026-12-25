@@ -120,23 +120,27 @@ class ResearchPipeline:
         pat_result = await self.patents.run(
             company_name=sec_data.get("company_name", ticker_clean),
             ticker=ticker_clean,
+            cik=cik,
             indication=indication,
             deep=True,
         )
         mgmt_result = await self.management.run(
             company_name=sec_data.get("company_name", ticker_clean),
             ticker=ticker_clean,
+            cik=cik,
             deep=True,
         )
         comm_result = await self.commercial.run(
             company_name=sec_data.get("company_name", ticker_clean),
             ticker=ticker_clean,
+            cik=cik,
             indication=indication,
             deep=True,
         )
         safety_result = await self.safety.run(
             company_name=sec_data.get("company_name", ticker_clean),
             ticker=ticker_clean,
+            cik=cik,
             indication=indication,
             trials=trials,
             deep=True,
@@ -144,17 +148,20 @@ class ResearchPipeline:
         cat_result = await self.catalyst.run(
             ticker=ticker_clean,
             company_name=sec_data.get("company_name", ticker_clean),
+            cik=cik,
             trials=trials,
             indication=indication,
         )
         deal_result = await self.deals.run(
             company_name=sec_data.get("company_name", ticker_clean),
             ticker=ticker_clean,
+            cik=cik,
             deep=True,
         )
         ins_result = await self.insiders.run(
             company_name=sec_data.get("company_name", ticker_clean),
             ticker=ticker_clean,
+            cik=cik,
             deep=True,
         )
         runway_result = await self.runway.run(
@@ -447,26 +454,98 @@ class ResearchPipeline:
             "deep_intel (list of {category,headline,full_analysis,why_it_matters,source_url} covering EVERYTHING important "
             "NOT already covered by Balance Sheet or Clinical Trials: conference calls, medical conferences/posters, KOL sentiment, "
             "management/governance, BD/partnerships, IP/patents, CMC/manufacturing, commercial/payer dynamics, and regulatory nuances), "
-            "skeptic_risks (list of {title,severity,detail,what_to_watch}), open_questions (list of str)."
+            "skeptic_risks (list of {title,severity,detail,what_to_watch}), open_questions (list of str), "
+            "specialist (object with management, commercial, safety, patents, insiders, deals — each a DEEP paragraph with numbers/dates from the data; "
+            "management=CEO/leadership track record + governance flags, commercial=reimbursement/payer/pricing/market access, "
+            "safety=AE/discontinuation/boxed warnings/toxicity vs SoC, patents=IP landscape/patent cliff/FTO, "
+            "insiders=Form 4 net buying/selling signals, deals=partnership/licensing economics and non-dilutive vs dilutive). "
+            "Write rich, specific, data-grounded prose. Do not use boilerplate."
         )
+        # Condense to key data points to keep the LLM prompt small (avoid huge token dumps)
+        def _bs_summary() -> dict[str, Any]:
+            return {
+                "ticker": ticker,
+                "company_name": company_name,
+                "dilution_risk": bs.dilution_risk,
+                "cash_runway_note": (bs.cash_runway_note or "")[:1200],
+                "financing_options": bs.financing_options_availed[:5],
+                "key_observations": bs.key_observations[:6],
+            }
+
+        def _clin_summary() -> dict[str, Any]:
+            return {
+                "trials": [
+                    {
+                        "nct_id": t.nct_id,
+                        "phase": t.phase,
+                        "status": t.status,
+                        "conditions": (t.conditions or [])[:3],
+                        "interventions": (t.interventions or [])[:3],
+                        "enrollment": t.enrollment,
+                        "primary_endpoints": (t.primary_endpoints or [])[:3],
+                        "completion_date": t.completion_date,
+                        "study_design": t.study_design,
+                    }
+                    for t in (clin.trials or [])
+                ],
+                "key_takeaway": (clin.key_takeaway or "")[:800],
+            }
+
+        def _competitors_summary() -> list[dict[str, Any]]:
+            out = []
+            for c in (competitors or []):
+                # CompetitorAnalysis and CompetitorProfile share most fields; handle both
+                asset_and_phase = getattr(c, "asset_and_phase", None) or (
+                    f"{getattr(c, 'asset_name', '')} ({getattr(c, 'phase', '')})"
+                    if getattr(c, "asset_name", None) else ""
+                )
+                out.append({
+                    "name": getattr(c, "name", ""),
+                    "asset_and_phase": asset_and_phase,
+                    "dosing_and_route": (getattr(c, "dosing_and_route", "") or "")[:300],
+                    "key_trial_results": (getattr(c, "key_trial_results", "") or "")[:300],
+                    "upper_hand_vs_target": (getattr(c, "upper_hand_vs_target", "") or "")[:300],
+                })
+            return out
+
+        def _specialist_summary() -> dict[str, Any]:
+            return {
+                "management_ceo_track_record": (management.ceo_track_record or "")[:1200] if management else "",
+                "commercial_payer_coverage": (commercial.payer_coverage or "")[:1200] if commercial else "",
+                "safety_versus_soe": (safety.safety_versus_soe or "")[:1200] if safety else "",
+                "patents_coverage": (patents[0].coverage_summary or "")[:1200] if patents else "",
+                "insiders_analysis": (insider_trading.analysis or "")[:1200] if insider_trading else "",
+                "deals_territorial_rights": (deal_economics.territorial_rights or "")[:1200] if deal_economics else "",
+                "runway_vs_catalyst": runway_vs_catalyst.model_dump() if runway_vs_catalyst and hasattr(runway_vs_catalyst, "model_dump") else {},
+                "cash_quality": cash_quality.model_dump() if cash_quality and hasattr(cash_quality, "model_dump") else {},
+                "catalyst_calendar": [c.model_dump() for c in (catalyst_calendar or [])][:10],
+            }
+
         user_prompt = json.dumps(
             {
                 "ticker": ticker,
                 "company_name": company_name,
                 "mode": mode,
-                "balance_sheet": bs.model_dump() if hasattr(bs, "model_dump") else {},
-                "clinical": clin.model_dump() if hasattr(clin, "model_dump") else {},
-                "numeric_financials": numeric_financials.model_dump() if numeric_financials and hasattr(numeric_financials, "model_dump") else {},
-                "competitors": [c.model_dump() if hasattr(c, "model_dump") else {} for c in (competitors or [])],
-                "patents": [p.model_dump() if hasattr(p, "model_dump") else {} for p in (patents or [])],
-                "management": management.model_dump() if management and hasattr(management, "model_dump") else {},
-                "commercial": commercial.model_dump() if commercial and hasattr(commercial, "model_dump") else {},
-                "safety": safety.model_dump() if safety and hasattr(safety, "model_dump") else {},
-                "catalyst_calendar": [c.model_dump() if hasattr(c, "model_dump") else {} for c in (catalyst_calendar or [])],
-                "cash_quality": cash_quality.model_dump() if cash_quality and hasattr(cash_quality, "model_dump") else {},
-                "insider_trading": insider_trading.model_dump() if insider_trading and hasattr(insider_trading, "model_dump") else {},
-                "deal_economics": deal_economics.model_dump() if deal_economics and hasattr(deal_economics, "model_dump") else {},
-                "runway_vs_catalyst": runway_vs_catalyst.model_dump() if runway_vs_catalyst and hasattr(runway_vs_catalyst, "model_dump") else {},
+                "balance_sheet": _bs_summary(),
+                "clinical": _clin_summary(),
+                "numeric_financials": (
+                    numeric_financials.model_dump()
+                    if numeric_financials and hasattr(numeric_financials, "model_dump")
+                    else {}
+                ),
+                "competitors": _competitors_summary(),
+                "patents": [
+                    {
+                        "patent_id": p.patent_id,
+                        "title": (p.title or "")[:400],
+                        "status": p.status,
+                        "coverage_summary": (p.coverage_summary or "")[:600],
+                        "freedom_to_operate_risk": p.freedom_to_operate_risk,
+                        "cliff_impact": (p.cliff_impact or "")[:400],
+                    }
+                    for p in (patents or [])
+                ],
+                "specialist": _specialist_summary(),
                 "therapeutic_area": therapeutic_area,
                 "indication": indication,
             }
@@ -518,6 +597,24 @@ class ResearchPipeline:
             base.skeptic_risks = [SkepticRisk(**r) for r in llm_out["skeptic_risks"]]
         if "open_questions" in llm_out:
             base.open_questions = llm_out["open_questions"]
+        spec = llm_out.get("specialist") or {}
+        if isinstance(spec, dict):
+            if spec.get("management") and base.management is not None:
+                base.management.ceo_track_record = str(spec["management"])
+                base.management.governance_flags = [
+                    "See specialist management analysis for governance flags and related-party/share-pledge checks."
+                ]
+            if spec.get("commercial") and base.commercial is not None:
+                base.commercial.payer_coverage = str(spec["commercial"])
+            if spec.get("safety") and base.safety is not None:
+                base.safety.safety_versus_soe = str(spec["safety"])
+            if spec.get("patents") and base.patents:
+                base.patents[0].coverage_summary = str(spec["patents"])
+                base.patents[0].cliff_impact = "See specialist patents analysis for patent-cliff impact."
+            if spec.get("insiders") and base.insider_trading is not None:
+                base.insider_trading.analysis = str(spec["insiders"])
+            if spec.get("deals") and base.deal_economics is not None:
+                base.deal_economics.territorial_rights = str(spec["deals"])
         full_text = base.executive_summary + " " + " ".join(a.statement for a in base.assumptions)
         base.jargon_used = detect_jargon(full_text)
         return base
@@ -560,7 +657,68 @@ class ResearchPipeline:
             "story_arc (str), independent_risk_analysis (str), independent_rr_verdict (str), "
             "conviction_score (int 0-100), what_would_change_my_mind (str)."
         )
-        user_prompt = json.dumps(dossier.model_dump(exclude={"audit"}))
+        # Condense the dossier to key data points to avoid huge token dumps
+        summary_input = {
+            "ticker": dossier.ticker,
+            "company_name": dossier.company_name,
+            "multibagger_score": dossier.multibagger_score,
+            "rr_rating": dossier.rr_rating,
+            "executive_summary": (dossier.executive_summary or "")[:2000],
+            "balance_sheet": {
+                "dilution_risk": dossier.balance_sheet.dilution_risk,
+                "cash_runway_note": (dossier.balance_sheet.cash_runway_note or "")[:1500],
+                "financing_options": dossier.balance_sheet.financing_options_availed[:5],
+                "key_observations": dossier.balance_sheet.key_observations[:6],
+            },
+            "clinical": {
+                "trials": [
+                    {
+                        "nct_id": t.nct_id,
+                        "phase": t.phase,
+                        "status": t.status,
+                        "enrollment": t.enrollment,
+                        "conditions": (t.conditions or [])[:3],
+                        "interventions": (t.interventions or [])[:3],
+                        "primary_endpoints": (t.primary_endpoints or [])[:3],
+                        "completion_date": t.completion_date,
+                    }
+                    for t in (dossier.clinical.trials or [])
+                ],
+                "key_takeaway": (dossier.clinical.key_takeaway or "")[:800],
+            },
+            "assumptions": [
+                {"id": a.id, "category": a.category, "statement": (a.statement or "")[:400], "confidence": a.confidence}
+                for a in (dossier.assumptions or [])
+            ],
+            "if_then_scenarios": [
+                {"condition": (s.condition or "")[:400], "outcome": (s.outcome or "")[:400], "probability": s.probability}
+                for s in (dossier.if_then_scenarios or [])
+            ],
+            "competitors": [
+                {"name": c.name, "asset_and_phase": c.asset_and_phase, "upper_hand_vs_target": (c.upper_hand_vs_target or "")[:300]}
+                for c in (dossier.competitors or [])
+            ],
+            "deep_intel": [
+                {"category": i.category, "headline": (i.headline or "")[:300], "why_it_matters": (i.why_it_matters or "")[:300]}
+                for i in (dossier.deep_intel or [])
+            ],
+            "skeptic_risks": [
+                {"title": r.title, "severity": r.severity, "detail": (r.detail or "")[:400]}
+                for r in (dossier.skeptic_risks or [])
+            ],
+            "valuation": (
+                {
+                    "pos_pct": dossier.valuation.pos_pct,
+                    "bull_case": dossier.valuation.bull_case,
+                    "base_case": dossier.valuation.base_case,
+                    "bear_case": dossier.valuation.bear_case,
+                    "residual_value_on_failure_usd_m": dossier.valuation.residual_value_on_failure_usd_m,
+                }
+                if dossier.valuation else None
+            ),
+            "open_questions": (dossier.open_questions or [])[:10],
+        }
+        user_prompt = json.dumps(summary_input)
         out = await call_llm_json(sys_prompt, user_prompt, deep=True)
         if not out:
             return AuditEvaluation(
@@ -654,12 +812,13 @@ async def _extract_cash_quality(cik: str) -> CashQuality | None:
     import os
 
     SEC_USER_AGENT = os.getenv("SEC_USER_AGENT", "BiotechResearchEngine/1.0 (contact@example.com)")
-    cik_int = str(int(cik))
+    # SEC requires the 10-digit padded CIK; preserve leading zeros.
+    cik_padded = cik if len(cik) == 10 else str(int(cik)).zfill(10)
     headers = {"User-Agent": SEC_USER_AGENT, "Accept": "application/json"}
     result = CashQuality()
     try:
         async with httpx.AsyncClient(timeout=15.0, headers=headers) as client:
-            resp = await client.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik_int}.json")
+            resp = await client.get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik_padded}.json")
             if resp.status_code != 200:
                 result.cash_quality_note = f"SEC companyfacts returned HTTP {resp.status_code}"
                 return result
@@ -667,13 +826,27 @@ async def _extract_cash_quality(cik: str) -> CashQuality | None:
             us_gaap = data.get("facts", {}).get("us-gaap", {})
 
             def _find_fact(facts: dict[str, Any], tag_candidates: tuple[str, ...]) -> tuple[float | None, str | None]:
+                # SEC structure: facts['us-gaap'][tag]['units'][unit_key] = [entries]
+                best: tuple[float, str] | None = None
                 for tag in tag_candidates:
+                    tag_data = facts.get(tag, {})
                     for unit_key in ("USD", "shares", "pure"):
-                        unit_series = facts.get("units", {}).get(unit_key, [])
+                        unit_series = tag_data.get("units", {}).get(unit_key, [])
                         for entry in unit_series:
-                            if entry.get("name") == tag and entry.get("form") in ("10-Q", "10-K"):
-                                return float(entry.get("val", 0)), entry.get("end")
-                return None, None
+                            if entry.get("form") in ("10-Q", "10-K", "10-Q/A", "10-K/A"):
+                                end = entry.get("end") or ""
+                                if best is None or end > best[1]:
+                                    best = (float(entry.get("val", 0)), end)
+                if best is None:
+                    for tag in tag_candidates:
+                        tag_data = facts.get(tag, {})
+                        for unit_key in ("USD", "shares", "pure"):
+                            unit_series = tag_data.get("units", {}).get(unit_key, [])
+                            for entry in unit_series:
+                                end = entry.get("end") or ""
+                                if best is None or end > best[1]:
+                                    best = (float(entry.get("val", 0)), end)
+                return (best[0], best[1]) if best else (None, None)
 
             CASH_TAGS = ("CashAndCashEquivalents", "CashAndCashEquivalentsAtCarryingValue")
             SECURITIES_TAGS = ("MarketableSecurities", "ShortTermInvestments", "AvailableForSaleSecurities")

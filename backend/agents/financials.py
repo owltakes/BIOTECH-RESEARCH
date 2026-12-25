@@ -24,13 +24,27 @@ OPERATING_CASH_TAGS = (
 
 
 def _find_fact(facts: dict[str, Any], tag_candidates: tuple[str, ...]) -> tuple[float | None, str | None]:
+    # SEC structure: facts['us-gaap'][tag]['units'][unit_key] = [entries]
+    best: tuple[float, str] | None = None
     for tag in tag_candidates:
+        tag_data = facts.get(tag, {})
         for unit_key in ("USD", "shares", "pure"):
-            unit_series = facts.get("units", {}).get(unit_key, [])
+            unit_series = tag_data.get("units", {}).get(unit_key, [])
             for entry in unit_series:
-                if entry.get("name") == tag and entry.get("form") in ("10-Q", "10-K"):
-                    return float(entry.get("val", 0)), entry.get("end")
-    return None, None
+                if entry.get("form") in ("10-Q", "10-K", "10-Q/A", "10-K/A"):
+                    end = entry.get("end") or ""
+                    if best is None or end > best[1]:
+                        best = (float(entry.get("val", 0)), end)
+    if best is None:
+        for tag in tag_candidates:
+            tag_data = facts.get(tag, {})
+            for unit_key in ("USD", "shares", "pure"):
+                unit_series = tag_data.get("units", {}).get(unit_key, [])
+                for entry in unit_series:
+                    end = entry.get("end") or ""
+                    if best is None or end > best[1]:
+                        best = (float(entry.get("val", 0)), end)
+    return (best[0], best[1]) if best else (None, None)
 
 
 class FinancialsAgent(BaseAgent[NumericFinancials]):

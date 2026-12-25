@@ -251,6 +251,7 @@ class InsiderTrading(BaseModel):
     insider_ownership_pct: float | None = None
     notable_buying_signal: bool = False
     notable_selling_signal: bool = False
+    analysis: str = ""
     source_url: str = ""
 
 
