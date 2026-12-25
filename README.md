@@ -1,5 +1,8 @@
 # Biotech Multi-Agent Research Engine
 
+Multi-agent biotech diligence engine that produces dynamic bull/base/bear valuations using PoS-based models across financials, clinical, safety, IP, management, commercial, catalysts, insiders, runway, deals, and residual value.
+
+
 Minimal-UI multi-agent biotech research tool that pulls live **SEC EDGAR** filings and **ClinicalTrials.gov** protocols, then produces structured dossiers with:
 - Multibagger & Risk/Reward (R/R) screening
 - Balance Sheet & dilution (`S-3`/`ATM`/`10-Q`) analysis
