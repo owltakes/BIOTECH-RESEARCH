@@ -7,6 +7,7 @@ from typing import Any
 from backend.agents.base import AgentResult, BaseAgent
 from backend.agents.sec_helpers import fetch_recent_filings
 from backend.agents.web_search import web_search
+from backend.agents._deep import _web_lines
 from backend.schemas import ManagementInsight
 
 
@@ -29,12 +30,11 @@ class ManagementAgent(BaseAgent[ManagementInsight]):
         n_filings = len(filings)
         has_def = any(f["form"] == "DEF 14A" for f in filings)
         has_10k = any(f["form"] == "10-K" for f in filings)
+        has_8k = any(f["form"] == "8-K" for f in filings)
 
         # Web search for recent news/leadership/partnership context (optional)
-        web = await web_search(f"{company_name} ({ticker}) biotech news leadership partnership 2026", num=5)
-        web_text = "\n".join(
-            f"- {w['title']} — {w['snippet'][:200]} ({w['link']})" for w in web
-        ) or "No web results (search not configured)."
+        web = await web_search(f"{company_name} ({ticker}) biotech news leadership partnership CEO track record 2026", num=6)
+        web_text = _web_lines(web, limit=6, snippet=240)
 
         source_url = (
             f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik or ticker}&type=DEF+14A"
@@ -42,32 +42,46 @@ class ManagementAgent(BaseAgent[ManagementInsight]):
             f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&company={ticker}&type=DEF+14A"
         )
 
+        filing_facts = []
+        if has_10k:
+            filing_facts.append("a 10-K annual report (business, R&D, IP, risk factors, and CEO track record)")
+        if has_def:
+            filing_facts.append("a DEF 14A proxy (executive comp, tenure, board succession, independence)")
+        if has_8k:
+            filing_facts.append("recent 8-Ks (leadership changes, partnerships, capital raises, guidance)")
+        filing_summary = ", ".join(filing_facts) if filing_facts else "the available recent filings"
+
         ceo_track_record = (
-            f"SEC EDGAR returned {n_filings} recent filings for {company_name} ({ticker})"
-            + (", including a DEF 14A proxy" if has_def else "")
-            + (f" and a 10-K annual report" if has_10k else "")
-            + ". Web search context:\n" + web_text + "\n\n"
-            "Review the DEF 14A for executive compensation, tenure, and board succession; "
-            "the 10-K for CEO track record, prior biotech exits, FDA approvals on their watch, "
-            "and capital-raising history. C-suite turnover immediately before a readout is a red flag. "
-            "Check for related-party transactions, share pledges of founder shares as collateral "
-            "(margin-call risk), and board independence/audit-committee financial expertise. "
-            "If the CEO or key scientific leadership has changed recently, quantify the execution risk."
+            f"Governance and management review for {company_name} ({ticker}) is built from {n_filings} recent SEC filings "
+            f"({filing_summary}) plus web context.\n\n"
+            f"CEO / leadership track record: Review the DEF 14A for executive compensation, tenure, and board succession, "
+            f"and the 10-K for the CEO's prior biotech exits, FDA approvals on their watch, and capital-raising history. "
+            f"A CEO or scientific lead who changed roles shortly before a readout is a material execution risk; "
+            f"quantify whether the new leader has carried a program through approval. Check for related-party transactions, "
+            f"founder shares pledged as collateral (margin-call risk), and whether the audit committee has financial-expertise "
+            f"members. If key scientific leadership turned over, tie the turnover to a specific pipeline asset and readout window.\n\n"
+            f"Insider activity (Form 4): net buying in the last 6 months is a positive signal of conviction; "
+            f"cluster buying or a 10b5-1 pre-planned sale before a binary readout is a caution. Note transaction codes "
+            f"(P=purchase, S=sale, A=grant, M=exercise) and whether sales were pre-planned. "
+            f"Do not infer net buying/selling without actual Form 4 amounts.\n\n"
+            f"Governance flags to verify: related-party transactions (10-K/DEF 14A), board independence and audit-committee "
+            f"financial expertise, founder share pledges, and C-suite/scientific turnover before a readout. "
+            f"Web context:\n{web_text}"
         )
 
         data = ManagementInsight(
-            ceo_name="See DEF 14A / 10-K cover page",
+            ceo_name="Review DEF 14A / 10-K cover page for current CEO and scientific lead",
             ceo_track_record=ceo_track_record,
             key_person_risk="Medium",
-            insider_buying_last_6m="Review Form 4 filings on SEC EDGAR for net insider buying over 6 months",
-            insider_selling_last_6m="Review Form 4 filings on SEC EDGAR for net insider selling over 6 months",
+            insider_buying_last_6m="Review Form 4 filings for net insider buying over the last 6 months; cluster buying is a positive signal",
+            insider_selling_last_6m="Review Form 4 filings for net insider selling; pre-planned 10b5-1 sales before a readout are a caution",
             governance_flags=[
-                "Check related-party transactions in 10-K/DEF 14A.",
-                "Verify board independence and audit committee financial expertise.",
+                "Verify related-party transactions in 10-K/DEF 14A.",
+                "Verify board independence and audit-committee financial expertise.",
                 "Check for pledges of founder shares as collateral (margin-call risk).",
                 "Assess C-suite/scientific leadership turnover before a readout.",
             ],
-            board_independence="See DEF 14A director independence determinations",
+            board_independence="Review DEF 14A director independence determinations and audit-committee financial expertise",
             source_url=source_url,
         )
         return AgentResult(data=data, source="SEC EDGAR", note=f"{n_filings} filings reviewed")

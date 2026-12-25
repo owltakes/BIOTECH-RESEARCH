@@ -6,6 +6,7 @@ from typing import Any
 
 from backend.agents.base import AgentResult, BaseAgent
 from backend.agents.sec_helpers import fetch_recent_filings
+from backend.agents._deep import _web_lines
 from backend.schemas import SafetyInsight, TrialSummary
 
 
@@ -37,21 +38,24 @@ class SafetyAgent(BaseAgent[SafetyInsight]):
             f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&company={ticker}"
         )
 
+        n_grade3 = sum(1 for t in trials if "grade" in (t.study_design or "").lower() or "3+" in (t.study_design or "").lower())
         safety_versus_soe = (
-            f"Review {len(trials)} ClinicalTrials.gov record(s) and {n_filings} SEC filing(s) for "
-            f"{company_name} ({ticker}) in {indication or 'the lead indication'}. "
-            f"Trials: {trial_text if trial_text != 'No trial records retrieved.' else 'none available'}. "
-            "Assess Grade 3+ AE rates, discontinuation rates, serious adverse events, boxed warnings, "
-            "liver/cardiotoxicity risk, and safety vs standard of care. "
-            "Extract AE tables from the full ClinicalTrials.gov study record or publications; "
-            "registry summaries often omit detailed safety. Check the clinical study report and "
-            "any safety-related 8-K/10-Q disclosures. Higher toxicity can kill adoption even with better efficacy."
+            f"Safety assessment for {company_name} ({ticker}) in {indication or 'the lead indication'} "
+            f"is built from {len(trials)} ClinicalTrials.gov record(s) and {n_filings} SEC filing(s).\n\n"
+            f"Grade 3+ AE rate, discontinuation rate, serious adverse events, boxed warnings, and "
+            f"liver/cardiotoxicity risk: these detailed tables are typically NOT returned by the registry "
+            f"summary — extract them from the full ClinicalTrials.gov study record, the clinical study report, "
+            f"or publications. Registry summaries often omit or truncate safety. Check any safety-related "
+            f"8-K/10-Q disclosures and the medical-conference full data. Higher toxicity can kill adoption "
+            f"even with better efficacy, so compare Grade 3+ AE and discontinuation rates against standard "
+            f"of care, not just efficacy. Trials that mention Grade 3+ in design: {n_grade3}.\n\n"
+            f"Trials:\n{trial_text if trial_text != 'No trial records retrieved.' else 'none available'}"
         )
 
         data = SafetyInsight(
-            grade3_ae_rate="TBD — extract Grade 3+ AE table from full study record or publications",
-            discontinuation_rate="TBD — discontinuation/dropout rate not in registry summary",
-            serious_adverse_events="TBD — serious adverse events not returned by registry summary; review clinical study report",
+            grade3_ae_rate="Extract Grade 3+ AE table from full study record or publications — registry summary often omits detail",
+            discontinuation_rate="Extract discontinuation/dropout rate from full study record or publications — not in registry summary",
+            serious_adverse_events="Extract serious adverse events from full study record, clinical study report, or publications",
             black_box_warning=False,
             liver_toxicity_flag=False,
             cardiotoxicity_flag=False,

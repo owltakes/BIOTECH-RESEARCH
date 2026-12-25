@@ -99,16 +99,34 @@ class ClinicalAgent(BaseAgent[ClinicalAnalysis]):
             )
 
         lead = trials[0]
+        # Synthesize a deep, number-rich takeaway across the trial set
+        lead_phase = lead.phase or "unknown"
+        lead_status = lead.status or "unknown"
+        lead_n = lead.enrollment if lead.enrollment is not None else "TBD"
+        lead_completion = lead.completion_date or "TBD"
+        design_summary = "randomized double-blind" if any("DOUBLE" in (t.study_design or "").upper() for t in trials[:4]) else ("open-label" if any("OPEN" in (t.study_design or "").upper() or "NONE" in (t.study_design or "").upper() for t in trials[:4]) else "mixed/unspecified")
+        small = sum(1 for t in trials if t.enrollment is not None and t.enrollment < 50)
+        key_takeaway = (
+            f"Lead trial {lead.nct_id} is a {lead_phase} {lead_status} study with n={lead_n} and estimated "
+            f"primary completion {lead_completion}; across the top trials the dominant design is "
+            f"{design_summary}. Read the clinical thesis on three layers: (1) design credibility — randomized "
+            f"double-blind is the gold standard, open-label/single-arm carries bias and is usually discounted; "
+            f"(2) endpoint rigor — confirm the primary endpoint is a validated hard clinical outcome vs. a "
+            f"surrogate, and whether it is powered to detect the expected effect; "
+            f"(3) results quality — ORR/DoR/PFS/OS in oncology, responder rates in immunology, and durability "
+            f"matter more than a single early timepoint. "
+            f"{small} of the top trials have n<50, which widens confidence intervals and makes a few dropouts "
+            f"capable of flipping a readout; flag small-sample statistical fragility. "
+            f"Watch for placebo takeover (CNS), durability/translation risk (oncology), and natural-history/"
+            f"biomarker risk (rare disease) as the disease-specific failure modes."
+        )
+
         data = ClinicalAnalysis(
             trials=trials,
             design_quality_notes=design_notes,
             endpoint_analysis=endpoint_notes,
             trial_risk_analysis=trial_risks,
-            key_takeaway=(
-                f"Lead trial {lead.nct_id} ({lead.phase}, {lead.status}) with "
-                f"enrollment={lead.enrollment or 'TBD'} and estimated primary completion={lead.completion_date or 'TBD'}. "
-                "Decode on three layers: trial design credibility, endpoint rigor, results quality."
-            ),
+            key_takeaway=key_takeaway,
         )
         return AgentResult(data=data, source="ClinicalTrials.gov")
 

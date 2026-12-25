@@ -89,10 +89,19 @@ class FinancialsAgent(BaseAgent[NumericFinancials]):
                 result.source_filing = f"SEC EDGAR companyfacts CIK {cik_int} ({entity_name})"
 
                 notes = ["Cash, debt, shares pulled from latest 10-Q/10-K XBRL."]
-                if result.quarterly_burn_usd_m is not None:
-                    notes.append(f"Quarterly operating cash burn: ${result.quarterly_burn_usd_m:.1f}M (cash flow statement).")
+                total_liquidity = (result.cash_usd_m or 0) + (result.marketable_securities_usd_m or 0)
+                net_cash = total_liquidity - (result.total_debt_usd_m or 0)
+                if result.quarterly_burn_usd_m is not None and result.quarterly_burn_usd_m > 0:
+                    implied_runway = round((total_liquidity / result.quarterly_burn_usd_m) * 3, 1)
+                    notes.append(
+                        f"Quarterly operating cash burn: ${result.quarterly_burn_usd_m:.1f}M (cash flow statement). "
+                        f"Total liquidity ${total_liquidity:,.1f}M less ${result.total_debt_usd_m or 0:,.1f}M debt = "
+                        f"net cash ${net_cash:,.1f}M; implied runway ~{implied_runway} months at current burn."
+                    )
                 else:
                     notes.append("Quarterly operating cash burn not found in XBRL; using estimate.")
+                if result.basic_shares_m is not None:
+                    notes.append(f"Basic shares outstanding: {result.basic_shares_m:,.1f}M (use fully diluted for per-share math).")
                 result.extraction_note = " ".join(notes)
 
         except Exception as exc:

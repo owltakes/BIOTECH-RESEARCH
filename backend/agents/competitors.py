@@ -38,14 +38,22 @@ class CompetitorAgent(BaseAgent[list[CompetitorAnalysis]]):
 
                 competitors.append(
                     CompetitorAnalysis(
-                        name=f"Sponsor of {t.nct_id} (ClinicalTrials.gov)",
+                        name=f"{intervention} — sponsor {t.nct_id} (ClinicalTrials.gov)",
                         asset_name=intervention,
                         phase=t.phase,
                         indication=indication,
-                        dosing_and_route=f"Dosing for {intervention} — verify on ClinicalTrials.gov ({t.study_design or 'design not listed'}).",
+                        dosing_and_route=(
+                            f"{intervention} is studied in {t.phase or 'unknown'} phase in {indication or 'the indication'} "
+                            f"with design '{t.study_design or 'not listed'}' and enrollment n={t.enrollment or 'TBD'}. "
+                            f"Dosing/route must be confirmed from the trial record or label."
+                        ),
                         key_trial_results=_trial_results_summary(t),
-                        upper_hand_vs_target=f"{intervention} is in {t.phase or 'unknown'} phase vs target in {target_phase or 'unknown'}.",
-                        if_then_vs_target=_if_then_vs_target(target_asset),
+                        upper_hand_vs_target=(
+                            f"{intervention} is in {t.phase or 'unknown'} phase vs. target in {target_phase or 'unknown'}. "
+                            f"Compare on efficacy (HR/ORR/PFS/OS), safety (Grade 3+ AE), dosing convenience, and "
+                            f"route; the competitor's phase and readout timing set the competitive pressure window."
+                        ),
+                        if_then_vs_target=_if_then_vs_target(target_asset, intervention),
                         source_url=t.url,
                         category=_categorize_competitor(t.phase),
                     )
@@ -100,9 +108,11 @@ def _trial_results_summary(t: Any) -> str:
     return "; ".join(parts)
 
 
-def _if_then_vs_target(target_asset: str) -> str:
+def _if_then_vs_target(target_asset: str, competitor_asset: str = "") -> str:
     asset = target_asset or "target asset"
+    comp = competitor_asset or "the competitor"
     return (
-        f"IF {asset} only matches competitor efficacy with similar safety and worse dosing, THEN commercial adoption stalls. "
-        f"IF {asset} beats competitor on efficacy OR matches efficacy with clearly better safety/dosing, THEN share-take."
+        f"IF {asset} only matches {comp} efficacy with similar safety and worse dosing, THEN commercial adoption stalls. "
+        f"IF {asset} beats {comp} on efficacy OR matches efficacy with clearly better safety/dosing, THEN share-take. "
+        f"IF {comp} reports a leading readout before {asset}, it can lock in formulary/payer position first."
     )

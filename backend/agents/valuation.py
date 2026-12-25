@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.agents.base import AgentResult, BaseAgent
+from backend.agents.web_search import web_search
 from backend.models.pos import get_pos_by_phase
 from backend.schemas import NumericFinancials, ValuationModel
 from backend.scenarios import compute_valuation_scenarios
@@ -29,6 +30,15 @@ class ValuationAgent(BaseAgent[ValuationModel]):
 
         pos_pct = get_pos_by_phase(phase, therapeutic_area)
 
+        # Web context for TAM / share / multiple calibration (optional)
+        web = await web_search(
+            f"{indication or 'biotech'} market size TAM peak sales comparable biotech valuation peak sales multiple 2026",
+            num=5,
+        )
+        web_text = "\n".join(
+            f"- {w['title']} — {(w.get('snippet', '') or '')[:220]} ({w.get('link', '')})" for w in web
+        ) or "No web results (search not configured)."
+
         vm = ValuationModel(
             tam_usd_m=2000.0,
             market_share_pct=15.0,
@@ -43,10 +53,11 @@ class ValuationAgent(BaseAgent[ValuationModel]):
             debt_usd_m=debt,
             fully_diluted_shares_m=shares,
             rationale=(
-                f"Editable baseline rNPV and multiples valuation template for {company_name}. "
-                "Adjust every number directly in the Valuation tab to match your exact 10-Q cash/debt, "
-                "fully diluted share count, TAM, expected peak share, PoS, and time discount factor. "
-                + (f"Cash/debt/share counts pulled from latest SEC 10-Q/10-K XBRL." if financials else "")
+                f"Editable rNPV and multiples valuation model for {company_name}. Cash/debt/share counts "
+                f"{'were pulled from the latest SEC 10-Q/10-K XBRL.' if financials else 'are defaults; override with exact 10-Q/10-K figures.'} "
+                f"Phase '{phase or 'unknown'}' in '{therapeutic_area}' implies a base PoS of {pos_pct}%. "
+                f"Calibrate TAM, peak share, and peak-sales multiple to the indication and comparable comps; "
+                f"the editable defaults are a starting point, not a forecast. Web market context:\n{web_text}"
             ),
             line_explanations=[
                 "Peak Sales = TAM × Market Share (%). Estimates annual revenue if the drug succeeds and reaches commercial maturity.",

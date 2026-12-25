@@ -46,7 +46,7 @@ class CatalystAgent(BaseAgent[list[CatalystEvent]]):
             CatalystEvent(
                 date="Next quarterly earnings",
                 event_type="Earnings",
-                description=f"{company_name} ({ticker}) — quarterly cash runway, enrollment updates, guidance shifts",
+                description=f"{company_name} ({ticker}) — quarterly cash runway, enrollment updates, guidance shifts; date set by IR calendar",
                 importance="Medium",
                 source_url="",
             )
@@ -55,7 +55,7 @@ class CatalystAgent(BaseAgent[list[CatalystEvent]]):
             CatalystEvent(
                 date="Annual stockholder meeting",
                 event_type="Earnings",
-                description=f"{company_name} — governance, executive compensation, say-on-pay, potential equity plan changes",
+                description=f"{company_name} — governance, executive compensation, say-on-pay, potential equity plan changes; date set by proxy/DEF 14A",
                 importance="Low",
                 source_url="",
             )
