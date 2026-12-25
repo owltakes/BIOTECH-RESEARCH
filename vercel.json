@@ -1,12 +1,11 @@
 {
   "functions": {
-    "backend/main.py": {
-      "runtime": "python@3.11",
-      "handler": "app"
+    "api/index.py": {
+      "runtime": "python@3.11"
     }
   },
   "routes": [
-    { "src": "/api/(.*)", "dest": "/backend/main.py" }
-  ],
-  "framework": null
+    { "src": "/static/(.*)", "headers": { "Cache-Control": "public, max-age=31536000, immutable" }, "dest": "/frontend/$1" },
+    { "src": "/(.*)", "dest": "/api/index.py" }
+  ]
 }
